@@ -519,7 +519,7 @@ def _write_rates_conf(rates):
     os.makedirs(os.path.dirname(RATES_CONF), exist_ok=True)
     with open(RATES_CONF, "w") as f:
         f.write("# Written by Sound Blaster Command for Linux (sbae9-sbc).\n"
-                f"# The AE-9 plays {'/'.join(f'{r / 1000:g}' for r in rates)} kHz. {resampled}\n"
+                f"# The {C.card_short()} plays {'/'.join(f'{r / 1000:g}' for r in rates)} kHz. {resampled}\n"
                 "# The app's chosen rate is applied at run time (clock.force-rate).\n"
                 "context.properties = {\n"
                 "    default.clock.rate          = 48000\n"
@@ -582,7 +582,8 @@ def reopen_source(nodes):
             and _run("pactl", "suspend-source", name, "0") is not None)
 
 
-def _proc_pcm(card_id, name, pcm="pcm0p"):
+def _proc_pcm(card_id, name, pcm=None):
+    pcm = pcm or C.playback_pcm()
     try:
         with open(f"/proc/asound/{card_id or C.card_id()}/{pcm}/sub0/{name}") as f:
             return f.read()

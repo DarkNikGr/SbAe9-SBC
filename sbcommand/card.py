@@ -19,6 +19,9 @@ from PySide6.QtCore import QObject, QSocketNotifier, QTimer, Signal
 
 from sbae9kit import ae9
 from . import alsa
+from . import zxr as _zxr
+
+_zxr.register()          # the ZxR is a run-time model (sbae9kit/ is vendored)
 
 # Control names (from the snd-hda-codec-creative-ae9 driver)
 OUTPUT = "Head Unit Output"            # Speakers / Headphones
@@ -103,6 +106,28 @@ VC_NR = "Noise Reduction Capture Switch"
 VC_SVM = "Mic Smart Volume Capture Switch"
 VC_MICEQ = "Mic EQ Capture Enum"
 VC_MORPH = "Voice Morphing Capture Enum"
+
+# The Sound Blaster ZxR (see sbcommand/zxr.py): its names for the controls the
+# app shares with the AE-9/AE-7, and the two controls behind Voice Morphing.
+ZXR_OUTPUT = "Output Select"                       # Headphones / Speakers / Direct Stereo
+ZXR_HP_GAIN = "ACM 600 Ohm Gain"                   # boolean, not an enum
+ZXR_VC = "Enable InFX Capture Switch"              # Voice Clarity master
+ZXR_VC_MORPH_SW = "Voice Morphing Capture Switch"
+ZXR_VC_MORPH = "Voice Morphing Preset Capture Enum"
+
+CONTROL_ALIASES = {
+    "zxr": {
+        OUTPUT: ZXR_OUTPUT,
+        HP_GAIN: ZXR_HP_GAIN,
+        VC: ZXR_VC,
+        VC_MORPH: ZXR_VC_MORPH,
+    },
+}
+
+
+def control_name(name):
+    """The control's name on the managed card (`name` on the AE-9/AE-7)."""
+    return CONTROL_ALIASES.get(model().key, {}).get(name, name)
 
 
 def vc_needs_listen(card, change=None):
@@ -259,23 +284,29 @@ MODULE_PARAMS = ae9.MODULE_PARAMS
 MASTER_MAX = 254   # the AE-9's Master: 0..254 = -127..0 dB (the AE-7's: 0..180, -90..0 dB)
 
 
-def master_raw_to_pct(raw, top=MASTER_MAX):
+def master_step():
+    """Master's dB per raw step: 0.5 on the AE-9/AE-7, 1.0 on the ZxR."""
+    return float(feature("master_step", 0.5))
+
+
+def master_raw_to_pct(raw, top=MASTER_MAX, step=None):
     if raw <= 0:
         return 0.0
-    db = (raw - top) / 2.0
+    db = (raw - top) * (master_step() if step is None else step)
     return min(1.0, 10 ** (db / 60.0))
 
 
-def master_pct_to_raw(pct, top=MASTER_MAX):
+def master_pct_to_raw(pct, top=MASTER_MAX, step=None):
     if pct <= 0.0005:
         return 0
+    st = master_step() if step is None else step
     db = 60.0 * math.log10(pct)
-    return max(0, min(top, int(round(top + db * 2))))
+    return max(0, min(top, int(round(top + db / st))))
 
 
-def master_raw_to_db(raw, top=MASTER_MAX):
-    """Master's 0.5 dB steps, 0 dB at the control's own maximum."""
-    return (raw - top) / 2.0
+def master_raw_to_db(raw, top=MASTER_MAX, step=None):
+    """Master's dB steps, 0 dB at the control's own maximum."""
+    return (raw - top) * (master_step() if step is None else step)
 
 
 def mic_raw_to_db(raw):
@@ -520,17 +551,25 @@ class AE9(QObject):
 
     # --- generic access ----------------------------------------------------------
     def _name(self, name):
-        """The control's name on this driver: `name`, or an older name for it."""
+        """The control's name on this driver: `name`, an older name for it,
+        or the managed card's own name (the ZxR's "Output Select")."""
         if self.mixer and not self.mixer.has(name):
             for old in ALIASES.get(name, ()):
                 if self.mixer.has(old):
                     return old
+            alias = control_name(name)
+            if alias != name and self.mixer.has(alias):
+                return alias
         return name
 
     def has(self, name):
         return bool(self.mixer and self.mixer.has(self._name(name)))
 
     def get(self, name, default=None):
+        # The ZxR's Voice Morphing is a switch plus a preset: off means 0.
+        if name == VC_MORPH and is_zxr() and self.has(ZXR_VC_MORPH_SW):
+            if not bool(self.get(ZXR_VC_MORPH_SW, False)):
+                return 0
         name = self._name(name)
         if not self.has(name):
             return default
@@ -540,6 +579,19 @@ class AE9(QObject):
             return default
 
     def set(self, name, value, force=False):
+        if name == VC_MORPH and is_zxr() and self.has(ZXR_VC_MORPH_SW):
+            items = self.items(ZXR_VC_MORPH)
+            if isinstance(value, str):
+                try:
+                    value = items.index(value)
+                except ValueError:
+                    return False
+            try:
+                value = int(value)
+            except (TypeError, ValueError):
+                return False
+            ok = self.set(ZXR_VC_MORPH_SW, value != 0, force=force)
+            return self.set(ZXR_VC_MORPH, value, force=force) and ok
         name = self._name(name)
         if not self.has(name):
             return False
@@ -638,8 +690,9 @@ class AE9(QObject):
         return c.max if c and c.max > 0 else MASTER_MAX
 
     def has_direct(self):
-        """The card has a Direct Mode Switch (the AE-7 only with ae7=4+)."""
-        return self.has(DIRECT)
+        """The card can switch Direct Mode (a Direct Mode Switch, or the ZxR's
+        Output Select)."""
+        return has_direct(self)
 
     def is_direct(self, default=True):
         return direct_on(self, default)
@@ -653,8 +706,8 @@ class AE9(QObject):
     def eq_path(self):
         """True when the EQ is in the DSP's path (heard, if it's on). With SBX
         on, as dsp_active. With SBX off, only where the driver leaves the EQ
-        controls active (the AE-9 from driver 0.14); older drivers and the
-        AE-7 mark them inactive there, and so does Scout Mode with SBX off."""
+        controls active (the AE-9 from driver 0.14, the ZxR); older drivers and
+        the AE-7 mark them inactive there, and so does Scout Mode with SBX off."""
         if not self.present or self.is_direct():
             return False
         if self.get(SBX, False):
@@ -663,11 +716,11 @@ class AE9(QObject):
 
     def eq_db(self):
         """[pre-gain, 31Hz .. 16kHz] in dB."""
-        return [(self.get(n, 12) or 0) - 12 for n in EQ_CONTROLS]
+        return [eq_raw_to_db(self.get(n, eq_zero()) or 0) for n in EQ_CONTROLS]
 
     def set_eq_db(self, values):
         for name, db in zip(EQ_CONTROLS, values):
-            self.set(name, int(round(db)) + 12)
+            self.set(name, eq_db_to_raw(db))
 
     def snapshot(self):
         """Everything an SBX profile stores."""
@@ -696,23 +749,130 @@ class AE9(QObject):
             self.set(EQ_ON, bool(profile.get("eq_on", True)))
 
 
+def _item_name(card, name):
+    """The selected enum item of `name`, or None (works for AE9 and ctl.Card)."""
+    items = card.items(name)
+    v = card.get(name)
+    if v is None or not 0 <= int(v) < len(items):
+        return None
+    return str(items[int(v)])
+
+
+def _output_from_name(name, value=None):
+    """Map an Output Select item name to "speakers" / "headphones" / "direct"."""
+    n = (name or "").lower()
+    if "direct" in n:
+        return "direct"
+    if "headphone" in n:
+        return "headphones"
+    if "speaker" in n or "line" in n:
+        return "speakers"
+    return "headphones" if value == 1 else "speakers"
+
+
+def output_state(card):
+    """The card's output: "speakers", "headphones" or "direct".
+
+    Reads the item name, so the ZxR's Headphones/Speakers/Direct Stereo order
+    and the AE-9's Speakers/Headphones order both work.
+    """
+    if card is None or not getattr(card, "present", False):
+        return "speakers"
+    if not card.has(OUTPUT):
+        return "speakers"
+    name = _item_name(card, OUTPUT)
+    value = card.get(OUTPUT)
+    return _output_from_name(name, value)
+
+
+def output_index(card, state):
+    """The index of `state` in Output Select / Head Unit Output, by name."""
+    if card is None or not card.has(OUTPUT):
+        return None
+    items = [str(i).lower() for i in card.items(OUTPUT)]
+    for i, item in enumerate(items):
+        if state == "direct" and "direct" in item:
+            return i
+        if state == "headphones" and "headphone" in item:
+            return i
+        if state == "speakers" and ("speaker" in item or "line" in item):
+            return i
+    if state not in ("speakers", "headphones", "direct"):
+        return None
+    fallback = {"speakers": 0, "headphones": 1, "direct": 2}[state]
+    return fallback if fallback < len(items) else None
+
+
+def set_output(card, state):
+    """Pick an output by name; 0, or an errno."""
+    idx = output_index(card, state)
+    if idx is None:
+        return errno.ENOENT
+    return card.write(OUTPUT, idx)
+
+
+# The output to go back to when Direct Stereo is left (the ZxR).
+_last_output = ["speakers"]
+
+
+def has_direct(card):
+    """The card can switch Direct Mode: a Direct Mode Switch (AE-9/AE-7) or a
+    Direct Stereo value of the ZxR's Output Select."""
+    return bool(card.has(DIRECT) or (feature("direct_select") and card.has(OUTPUT)))
+
+
 def direct_on(card, default=True):
-    """Direct Mode is on, for any card object with present / has / get. An
-    AE-7 without the switch plays through the DSP (no ae7=4): False. The
-    AE-9 reads a missing switch as Direct Mode, as it always has. `default`
-    is for no card at all."""
-    if not card.present:
+    """Direct Mode is on, for any card object with present / has / get. On the
+    ZxR that means Output Select = Direct Stereo. An AE-7 without the switch
+    plays through the DSP (no ae7=4): False. The AE-9 reads a missing switch
+    as Direct Mode, as it always has. `default` is for no card at all."""
+    if not getattr(card, "present", False):
         return default
+    if feature("direct_select") and card.has(OUTPUT):
+        return output_state(card) == "direct"
     if not card.has(DIRECT):
         return is_ae9()
     return bool(card.get(DIRECT, True))
 
 
+def set_direct(card, on):
+    """Turn Direct Mode on or off; 0, or an errno. The ZxR switches Output
+    Select (remembering Speakers/Headphones for when Direct is left)."""
+    if card.has(DIRECT):
+        return card.write(DIRECT, bool(on))
+    if feature("direct_select") and card.has(OUTPUT):
+        if on:
+            state = output_state(card)
+            if state in ("speakers", "headphones"):
+                _last_output[0] = state
+            return set_output(card, "direct")
+        return set_output(card, _last_output[0])
+    return errno.ENOENT
+
+
+def playback_pcm(card=None):
+    """The playback PCM the card's main stream is on: pcm1p while the ZxR
+    plays Direct Stereo, else pcm0p."""
+    if card is not None:
+        return "pcm1p" if feature("direct_select") and direct_on(card) else "pcm0p"
+    if not feature("direct_select") or _LIVE is None:
+        return "pcm0p"
+    name = control_name(OUTPUT)
+    c = _LIVE.controls.get(name)
+    if not c:
+        return "pcm0p"
+    try:
+        v = _LIVE.get(name)
+    except (OSError, KeyError):
+        return "pcm0p"
+    item = c.items[int(v)] if 0 <= int(v) < len(c.items) else ""
+    return "pcm1p" if _output_from_name(item, v) == "direct" else "pcm0p"
+
+
 def no_direct(card):
     """A card that plays through the DSP only: an AE-7 without the Direct
-    Mode Switch (no ae7=4). Never the AE-9: its old drivers' missing switch
-    reads as Direct Mode, as before."""
-    return card.present and not card.has(DIRECT) and not is_ae9()
+    Mode Switch (no ae7=4). Never the AE-9 or the ZxR."""
+    return card.present and not has_direct(card) and not is_ae9()
 
 
 def dsp_waiting_rate(card, live):
@@ -848,15 +1008,56 @@ def is_ae9():
     return model().key == "ae9"
 
 
+def is_zxr():
+    """The managed card is a Sound Blaster ZxR."""
+    return model().key == "zxr"
+
+
+def eq_zero():
+    """The EQ control's 0 dB raw value: 12 on the AE-9/AE-7, 0 on the ZxR."""
+    return float(feature("eq_zero", 12))
+
+
+def eq_step():
+    """The EQ control's dB per raw step: 1 on the AE-9/AE-7, 0.1 on the ZxR."""
+    return float(feature("eq_step", 1.0))
+
+
+def eq_raw_to_db(raw):
+    return round((raw - eq_zero()) * eq_step(), 1)
+
+
+def eq_db_to_raw(db):
+    return int(round(eq_zero() + db / eq_step()))
+
+
 def fixed_bits():
     """The bit depth when the driver has no PCM Bit Depth control: the card's
-    one format ("32-bit" on the AE-7), else the pcm_bits option (24 by default)."""
+    fixed depth (the ZxR's 24-bit), its one format ("32-bit" on the AE-7), else
+    the pcm_bits option (24 by default)."""
+    fixed = feature("fixed_bits")
+    if fixed:
+        return fixed
     fmts = feature("formats")
     if fmts:
         m = re.search(r"\d+", fmts[0])
         if m:
             return f"{m.group()}-bit"
     return f"{module_param('pcm_bits') or '24'}-bit"
+
+
+def hp_gain_boolean(card):
+    """The Headphone Gain control is a boolean (the ZxR's ACM 600 Ohm Gain)."""
+    c = card.control(HP_GAIN)
+    return bool(c and c.type == alsa.TYPE_BOOLEAN)
+
+
+def hp_gain_choices(card):
+    """[(value, label)] for the Headphone Gain combo."""
+    if hp_gain_boolean(card):
+        return [(0, "Low (0 dB)"), (1, "600 Ohm (ACM)")]
+    items = card.items(HP_GAIN)
+    return list(enumerate(hp_gain_labels(items)))
 
 
 def hp_gain_labels(items):
@@ -1120,5 +1321,8 @@ def plays_cd_rates():
 
 def restarts_stream_on_direct():
     """Drivers with surround_192k (0.9.4+) restart a playing stream when
-    Direct Mode turns on, so no pause and play is needed."""
+    Direct Mode turns on, so no pause and play is needed; the ZxR switches
+    its Output Select and restarts the stream too."""
+    if is_zxr():
+        return True
     return all_rates_on() or module_param("surround_192k") is not None

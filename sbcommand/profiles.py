@@ -45,6 +45,29 @@ HW_EQ_PRESETS = {
 # Presets made for particular games: shown under a "Games" heading.
 GAME_EQ_PRESETS = ("Project CARS", "Racing", "Rocket League", "RPG")
 
+# The ZxR's 11 EQ Preset items. Values are dB, 11 bands (pre-gain + 31 Hz ..
+# 16 kHz), matching the driver's 0.1 dB controls. The curves are a starting
+# approximation: the control names are the driver's, the exact Creative curves
+# still want a capture from a real ZxR.
+ZXR_EQ_PRESETS = {
+    "Acoustic": [0, 0, 0, 2, 1, 0, 2, 2, 2, 2, 3],
+    "Classical": [0, 0, 0, 1.5, 2, 1, 3, 1, 0, 3, 3],
+    "Country": [0, 0, 0, 0, 1, 2, 2.5, 2.5, 2, 3, 3],
+    "Custom": FLAT,
+    "Dance": [0, 0, 0, 1, 1.5, 0.5, 1.5, 2, 1, 2.5, 2.5],
+    "Flat": FLAT,
+    "Jazz": [0, 0, 0, 0, 2.5, 2.5, 3, 1, 1, 3, 3],
+    "New Age": [0, 0, 0, 0, 1, 1.5, 2, 2, 3, 3, 4],
+    "Pop": [-1, 1.7, 2.6, 2.1, 2.7, 0.7, 3.4, 1.2, 5.6, 6, 5.2],
+    "Rock": [0, 0, 0, 2, 1, 0, 3, 1, -1, 3, 3],
+    "Vocal": [0, 0, 0, -1.5, -0.5, 3, 3, 3, 0, 0, 1],
+}
+
+
+def hw_eq_presets():
+    """The hardware EQ preset curves for the managed card."""
+    return ZXR_EQ_PRESETS if C.is_zxr() else HW_EQ_PRESETS
+
 BUILTIN = [
     _p("Default", "default", "Built-in",
        {"Surround": (True, 67), "Crystalizer": (True, 65), "Bass": (False, 50),
