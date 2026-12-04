@@ -333,6 +333,67 @@ def set_card_profile(nodes, name):
     return _run("pactl", "set-card-profile", nodes.device["name"], name) is not None
 
 
+# The ZxR's two playback paths are different ALSA PCMs (0: processed
+# speakers/headphones, 1: Direct Stereo), and the driver only lets the selected
+# one start. The card profile set exposes them as separate PipeWire profiles,
+# so changing "Output Select" alone is not enough: the profile has to move too,
+# or PipeWire keeps the stream on the gated PCM and Direct Stereo is silent.
+ZXR_STEREO = "output:stereo-fallback"
+ZXR_DIRECT = "output:direct-stereo"
+
+
+def zxr_direct_profile(nodes):
+    """The ZxR's Direct Stereo profile (PCM 1) closest to the current one, or
+    None when the card's profile set (creative-zxr.conf) isn't loaded."""
+    names = [n for n in nodes.card_profiles() if n]
+    direct = [n for n in names
+              if n.startswith(ZXR_DIRECT) or n.startswith("basic:" + ZXR_DIRECT)]
+    if not direct:
+        return None
+    cur = nodes.card_profile() or ""
+    suffix = cur[cur.find("+input:"):] if "+input:" in cur else ""
+    for prefix in ("", "basic:"):
+        candidate = prefix + ZXR_DIRECT + suffix
+        if candidate in direct:
+            return candidate
+    return sorted(direct, key=lambda n: n.startswith("basic:"))[0]
+
+
+def zxr_stereo_profile(nodes):
+    """The ZxR's processed-stereo profile (PCM 0) closest to the current one
+    (keeping optical out if it was on), or None without the profile set."""
+    names = [n for n in nodes.card_profiles() if n]
+    profiles = [n for n in names
+                if n.startswith(ZXR_STEREO) or n.startswith("basic:" + ZXR_STEREO)]
+    if not profiles:
+        return None
+    cur = nodes.card_profile() or ""
+    optical = "output:optical_out" in cur
+
+    def score(name):
+        return (name.startswith("basic:"),
+                ("output:optical_out" in name) != optical,
+                "+input:" not in name)
+    return min(profiles, key=score)
+
+
+def zxr_is_direct_profile(name):
+    """The profile plays the ZxR's Direct Stereo PCM."""
+    return bool(name) and (name.startswith(ZXR_DIRECT)
+                           or name.startswith("basic:" + ZXR_DIRECT))
+
+
+def switch_zxr_output(direct):
+    """Move the ZxR's PipeWire profile to the PCM its Output Select picks.
+    False when there is no profile set (the stock ACP fallback), so callers
+    keep the control-only behaviour there."""
+    n = Nodes()
+    target = zxr_direct_profile(n) if direct else zxr_stereo_profile(n)
+    if target and target != n.card_profile():
+        return set_card_profile(n, target)
+    return False
+
+
 CHANNEL_NAMES = {
     "MONO": "Mono", "FL": "Front Left", "FR": "Front Right", "FC": "Front Center",
     "LFE": "Subwoofer", "RL": "Rear Left", "RR": "Rear Right", "RC": "Rear Center",

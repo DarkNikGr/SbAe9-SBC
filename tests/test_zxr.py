@@ -23,7 +23,7 @@ class ZxrCase(S.AppTestCase):
         S.CARD_LONGNAME[0] = S.ZXR_CARD[2]
         S.CARD_MODELS.clear()
         S.use_controls("zxr_controls.json")
-        S.PARAMS.update({"version": "0.13.0"})
+        S.PARAMS.update({"version": "0.14.0"})
 
 
 class DetectionTest(ZxrCase):
@@ -76,6 +76,28 @@ class DetectionTest(ZxrCase):
 
 
 class ControlMapTest(ZxrCase):
+    def test_fixture_matches_the_real_card(self):
+        """The fake fixture is the real card's control set (driver 0.14.0)."""
+        card = self.ctx.card
+        names = {c.name for c in card.all_controls()}
+        self.assertEqual(len(names), 45)
+        self.assertEqual(card.control(C.OUTPUT).items,
+                         ["Headphones", "Speakers", "Direct Stereo"])
+        self.assertEqual(card.control(C.MASTER).max, 90)
+        self.assertEqual(card.control(C.MASTER).count, 2)
+        self.assertEqual(card.control(C.MIC_GAIN).max, 3)
+        self.assertEqual(card.control(C.MIC).max, 99)
+        self.assertEqual(card.control(C.EQ_CONTROLS[0]).min, -120)
+        self.assertEqual(card.control(C.EQ_CONTROLS[0]).max, 120)
+        self.assertEqual(card.items(C.EQ_PRESET),
+                         ["Flat", "Acoustic", "Classical", "Country", "Dance", "Jazz",
+                          "New Age", "Pop", "Rock", "Vocal", "Custom"])
+        self.assertEqual(len(card.items(C.VC_MORPH)), 18)
+        self.assertEqual(card.items(C.VC_MORPH)[5], "Deep Voice")
+        self.assertFalse(card.has("Speaker Config"))
+        self.assertFalse(card.has("Optical Out Playback Switch"))
+        self.assertEqual(card.control("Card Model").items, ["Sound Blaster ZxR"])
+
     def test_names(self):
         self.assertEqual(C.control_name(C.OUTPUT), "Output Select")
         self.assertEqual(C.control_name(C.HP_GAIN), "ACM 600 Ohm Gain")
@@ -103,6 +125,7 @@ class ControlMapTest(ZxrCase):
         self.assertEqual(C.set_direct(card, True), 0)
         self.assertEqual(self.card("Output Select"), 2)
         self.assertTrue(C.direct_on(card))
+        self.assertEqual(C.last_output_state(), "headphones")
         self.assertEqual(C.playback_pcm(card), "pcm1p")
         self.assertEqual(C.playback_pcm(), "pcm1p")      # the open mixer
         self.assertEqual(C.set_direct(card, False), 0)
@@ -155,8 +178,88 @@ class ControlMapTest(ZxrCase):
         hw = profiles.hw_eq_presets()
         self.assertIn("New Age", hw)
         self.assertNotIn("Cinema", hw)
-        self.assertEqual(list(hw), ["Acoustic", "Classical", "Country", "Custom", "Dance",
-                                    "Flat", "Jazz", "New Age", "Pop", "Rock", "Vocal"])
+        self.assertNotIn("Custom", hw)
+        self.assertEqual(list(hw), ["Acoustic", "Classical", "Country", "Dance", "Flat",
+                                    "Jazz", "New Age", "Pop", "Rock", "Vocal"])
+        # read back from the real card: 0.1 dB steps, not the AE-9's whole dB
+        self.assertEqual(hw["Classical"][2:5], [6.0, 6.0, 3.1])
+        self.assertEqual(hw["Pop"][-1], 6.0)
+
+
+class ProfileSwitchTest(ZxrCase):
+    """The ZxR's processed (PCM 0) and Direct Stereo (PCM 1) outputs are
+    separate card profiles: Output Select alone would leave PipeWire on the
+    PCM the driver gates."""
+
+    NAMES = ["output:stereo-fallback+input:stereo-fallback",
+             "basic:output:stereo-fallback+input:stereo-fallback",
+             "output:stereo-fallback+output:optical_out+input:stereo-fallback",
+             "output:direct-stereo+input:stereo-fallback",
+             "basic:output:direct-stereo+input:stereo-fallback"]
+
+    class Node:
+        def __init__(self, current):
+            self.current = current
+            self.sink = None
+
+        def card_profiles(self):
+            return ProfileSwitchTest.NAMES
+
+        def card_profile(self):
+            return self.current
+
+        def refresh(self):
+            pass
+
+    def test_helpers_pick_the_matching_pcm(self):
+        n = self.Node(self.NAMES[0])
+        self.assertEqual(pipewire.zxr_direct_profile(n), self.NAMES[3])
+        self.assertEqual(pipewire.zxr_stereo_profile(n), self.NAMES[0])
+        n.current = self.NAMES[2]           # optical out: keep it when leaving
+        self.assertEqual(pipewire.zxr_stereo_profile(n), self.NAMES[2])
+        n.current = self.NAMES[3]
+        self.assertTrue(pipewire.zxr_is_direct_profile(n.current))
+        self.assertFalse(pipewire.zxr_is_direct_profile(self.NAMES[0]))
+        # no creative-zxr.conf: nothing to switch
+        empty = mock.Mock(card_profiles=lambda: [], card_profile=lambda: "off", sink=None)
+        self.assertIsNone(pipewire.zxr_direct_profile(empty))
+
+    def test_context_moves_the_profile_and_remembers_optical(self):
+        n = self.Node(self.NAMES[2])        # stereo + optical out
+        switched = []
+
+        def switch(nodes, name):
+            switched.append(name)
+            n.current = name
+            return True
+
+        pw = mock.Mock()
+        pw.nodes = n
+        with mock.patch.object(self.ctx, "pw", pw), \
+                mock.patch.object(self.ctx, "switch_card_profile", side_effect=switch):
+            self.ctx.set_direct(True)
+            self.settle()
+            self.assertEqual(n.current, self.NAMES[3])
+            self.assertTrue(C.direct_on(self.ctx.card))
+            self.ctx.set_direct(False)
+            self.settle()
+            self.assertEqual(n.current, self.NAMES[2])   # optical out came back
+            self.assertFalse(C.direct_on(self.ctx.card))
+        self.assertEqual(switched, [self.NAMES[3], self.NAMES[2]])
+
+    def test_set_output_to_speakers_leaves_direct(self):
+        n = self.Node(self.NAMES[0])
+        pw = mock.Mock()
+        pw.nodes = n
+        with mock.patch.object(self.ctx, "pw", pw), \
+                mock.patch.object(self.ctx, "switch_card_profile",
+                                  side_effect=lambda nodes, name: setattr(n, "current", name) or True):
+            self.ctx.set_direct(True)
+            self.settle()
+            self.ctx.set_output("speakers")
+            self.settle()
+        self.assertEqual(C.output_state(self.ctx.card), "speakers")
+        self.assertEqual(n.current, self.NAMES[0])
 
 
 class PipeWireTest(ZxrCase):
@@ -263,6 +366,21 @@ class CtlTest(ZxrCase):
         code, st = self.ctl("status")
         self.assertTrue(st["playing"])
 
+    def test_direct_moves_the_zxr_profile(self):
+        names = ProfileSwitchTest.NAMES
+        n = ProfileSwitchTest.Node(names[0])
+
+        def switch(nodes, name):
+            n.current = name
+            return True
+
+        with mock.patch.object(ctl.pipewire, "Nodes", return_value=n), \
+                mock.patch.object(ctl.pipewire, "set_card_profile", side_effect=switch):
+            self.ctl("direct", "1")
+            self.assertEqual(n.current, names[3])
+            self.ctl("output", "speakers")
+            self.assertEqual(n.current, names[0])
+
     def test_encoder_is_rejected(self):
         for cmd in ("encoder", "optical"):
             code, out = self.ctl(cmd, "off")
@@ -323,6 +441,7 @@ class UiTest(ZxrCase):
         self.assertTrue(pg.dsd_box.isHidden())
         self.assertTrue(pg.phantom_box.isHidden())
         self.assertNotIn("5.1 rates", pg.info.text())
+        self.assertNotIn("Driver options", pg.info.text())   # the AE-9's module options
         self.assertIn("24", pg.info.text())
 
 

@@ -45,22 +45,21 @@ HW_EQ_PRESETS = {
 # Presets made for particular games: shown under a "Games" heading.
 GAME_EQ_PRESETS = ("Project CARS", "Racing", "Rocket League", "RPG")
 
-# The ZxR's 11 EQ Preset items. Values are dB, 11 bands (pre-gain + 31 Hz ..
-# 16 kHz), matching the driver's 0.1 dB controls. The curves are a starting
-# approximation: the control names are the driver's, the exact Creative curves
-# still want a capture from a real ZxR.
+# The ZxR's EQ Preset items. Values are dB, 11 bands (pre-gain + 31 Hz ..
+# 16 kHz), matching the driver's 0.1 dB controls. They were read back from a
+# real ZxR (driver 0.14.0, zxr_revision 22) by selecting each preset and reading
+# the EQ band controls; "Custom" has no curve of its own, as on the AE-9.
 ZXR_EQ_PRESETS = {
-    "Acoustic": [0, 0, 0, 2, 1, 0, 2, 2, 2, 2, 3],
-    "Classical": [0, 0, 0, 1.5, 2, 1, 3, 1, 0, 3, 3],
-    "Country": [0, 0, 0, 0, 1, 2, 2.5, 2.5, 2, 3, 3],
-    "Custom": FLAT,
-    "Dance": [0, 0, 0, 1, 1.5, 0.5, 1.5, 2, 1, 2.5, 2.5],
+    "Acoustic": [0, 0, 1.1, 2.0, 0, 0, 0, 0, 2.0, 2.0, 2.0],
+    "Classical": [0, 0, 6.0, 6.0, 3.1, 0, 0, 0, 0, 3.1, 3.1],
+    "Country": [0, -1.2, 0, 1.3, 1.3, 1.1, 0, 0, 2.0, 3.1, 4.0],
+    "Dance": [0, -1.2, 2.0, 3.1, 4.2, -1.2, -1.2, 0, 0, 4.0, 4.0],
     "Flat": FLAT,
-    "Jazz": [0, 0, 0, 0, 2.5, 2.5, 3, 1, 1, 3, 3],
-    "New Age": [0, 0, 0, 0, 1, 1.5, 2, 2, 3, 3, 4],
-    "Pop": [-1, 1.7, 2.6, 2.1, 2.7, 0.7, 3.4, 1.2, 5.6, 6, 5.2],
-    "Rock": [0, 0, 0, 2, 1, 0, 3, 1, -1, 3, 3],
-    "Vocal": [0, 0, 0, -1.5, -0.5, 3, 3, 3, 0, 0, 1],
+    "Jazz": [0, 0, 0, 1.1, 4.0, 4.0, 4.0, 0, 1.1, 3.1, 3.1],
+    "New Age": [0, 0, 2.0, 2.0, 0, 0, 0, 1.1, 2.0, 2.0, 2.0],
+    "Pop": [0, -1.6, 0, 2.0, 2.0, 0, -1.2, -1.2, 0, 3.1, 6.0],
+    "Rock": [0, -1.2, -1.2, 1.1, 2.0, -1.2, -1.2, 0, 0, 4.0, 4.0],
+    "Vocal": [0, -2.0, -1.2, -1.2, 0, 3.1, 4.0, 3.1, 0, 0, 1.1],
 }
 
 

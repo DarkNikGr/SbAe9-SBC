@@ -65,6 +65,7 @@ class Context(QObject):
         self._ae9_default_at = 0.0     # last seen as the default output
         self._keep_default_until = 0.0
         self._sink_before = None       # the AE-9 output before the switch
+        self._zxr_profile_before = None  # the ZxR's processed profile before Direct
         self.pw.updated.connect(self._keep_default)
 
     def rate_set(self):
@@ -154,14 +155,66 @@ class Context(QObject):
         sink = self.pw.nodes.sink
         return sink is None or sink.get("state") in ("running", "idle", "suspended")
 
-    def set_direct(self, on):
-        if C.direct_on(self.card) == on and not self.applier.busy:
+    def set_direct(self, on, leave_to=None):
+        if C.direct_on(self.card) == on and not self.applier.busy and leave_to is None:
             return
+
+        def run():
+            if C.is_zxr():
+                if on:
+                    # before the profile switch: it (ACP) may move Output
+                    # Select to Direct Stereo itself, losing the output to
+                    # come back to.
+                    C.remember_output(C.output_state(self.card))
+                self._zxr_output_profile(on)
+            err = C.set_direct(self.card, on)
+            if not on and leave_to:
+                err = C.set_output(self.card, leave_to) or err
+            return err
+
+        def settled():
+            if C.direct_on(self.card) != on:
+                return False
+            if leave_to and C.output_state(self.card) != leave_to:
+                return False
+            return self._sink_ok()
+
         self.applier.submit(Change(
             "direct", "Direct Mode on" if on else "Direct Mode off",
-            lambda: C.set_direct(self.card, on), card_pace(5000),
-            lambda: C.direct_on(self.card) == on and self._sink_ok(),
-            lambda: C.direct_on(self.card) != on))
+            run, card_pace(5000), settled,
+            lambda: C.direct_on(self.card) != on or
+            (leave_to is not None and C.output_state(self.card) != leave_to)))
+
+    def set_output(self, state):
+        """Pick speakers/headphones/Direct Stereo on the managed card, moving
+        the ZxR's PipeWire profile with it (PCM 0 vs PCM 1)."""
+        if state == "direct":
+            self.set_direct(True)
+        elif C.is_zxr() and C.direct_on(self.card):
+            self.set_direct(False, leave_to=state)
+        else:
+            C.set_output(self.card, state)
+
+    def _zxr_output_profile(self, direct):
+        """The ZxR plays Direct Stereo on PCM 1 and the processed outputs on
+        PCM 0; the card's profile set has one profile each, so switch it with
+        Output Select. The processed profile is remembered (optical out and
+        inputs included) and put back when Direct Mode ends."""
+        n = self.pw.nodes
+        cur = n.card_profile()
+        if direct:
+            target = pipewire.zxr_direct_profile(n)
+            if target and target != cur:
+                if cur and not pipewire.zxr_is_direct_profile(cur):
+                    self._zxr_profile_before = cur
+                self.switch_card_profile(n, target)
+            return
+        target = self._zxr_profile_before
+        if target not in n.card_profiles():
+            target = pipewire.zxr_stereo_profile(n)
+        if target and target != cur:
+            self.switch_card_profile(n, target)
+        self._zxr_profile_before = None
 
     def set_speaker_cfg(self, k):
         items = self.card.items(C.SPEAKER_CFG)
@@ -412,15 +465,25 @@ def output_tip():
 class OutputSwitch(PillSwitch):
     """Headphones / speakers (Head Unit Output, or the ZxR's Output Select)."""
 
-    def __init__(self, card, parent=None):
+    def __init__(self, card, ctx=None, parent=None):
         super().__init__(card, C.OUTPUT, "headphones", "speaker", output_tip(), parent)
+        self.ctx = ctx
 
     def right(self):
-        return C.output_state(self.card) == "speakers"
+        state = C.output_state(self.card)
+        if state == "direct":
+            state = C.last_output_state()
+        return state == "speakers"
 
     def toggle(self):
         current = C.output_state(self.card)
-        C.set_output(self.card, "speakers" if current == "headphones" else "headphones")
+        if current == "direct":
+            current = C.last_output_state()
+        state = "speakers" if current == "headphones" else "headphones"
+        if self.ctx is not None:
+            self.ctx.set_output(state)
+        else:
+            C.set_output(self.card, state)
 
 
 class DirectSwitch(PillSwitch):
@@ -777,7 +840,7 @@ class MainWindow(QMainWindow):
         bl = QHBoxLayout(bottom)
         bl.setContentsMargins(18, 0, 22, 0)
         bl.setSpacing(16)
-        self.output_switch = OutputSwitch(self.card)
+        self.output_switch = OutputSwitch(self.card, self.ctx)
         bl.addWidget(self.output_switch)
         self.direct_switch = DirectSwitch(self.ctx)
         bl.addWidget(self.direct_switch)

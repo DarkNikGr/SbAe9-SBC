@@ -815,6 +815,17 @@ def set_output(card, state):
 _last_output = ["speakers"]
 
 
+def last_output_state():
+    """The output remembered before Direct Stereo (the ZxR)."""
+    return _last_output[0]
+
+
+def remember_output(state):
+    """Remember speakers/headphones before Direct Stereo (the ZxR)."""
+    if state in ("speakers", "headphones"):
+        _last_output[0] = state
+
+
 def has_direct(card):
     """The card can switch Direct Mode: a Direct Mode Switch (AE-9/AE-7) or a
     Direct Stereo value of the ZxR's Output Select."""
@@ -843,8 +854,7 @@ def set_direct(card, on):
     if feature("direct_select") and card.has(OUTPUT):
         if on:
             state = output_state(card)
-            if state in ("speakers", "headphones"):
-                _last_output[0] = state
+            remember_output(state)
             return set_output(card, "direct")
         return set_output(card, _last_output[0])
     return errno.ENOENT

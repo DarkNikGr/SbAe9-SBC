@@ -42,7 +42,7 @@ palette = args[0] if args else "command"
 S.reset()
 S.sound_cards(S.ZXR_CARD)
 S.use_controls("zxr_controls.json")
-S.PARAMS.update({"version": "0.13.0"})
+S.PARAMS.update({"version": "0.14.0"})
 for o in S.PW.objects:
     zxrify((o.get("info") or {}).get("props"))
 # the ZxR's own optical output (PCM 4) and What U Hear (PCM 2)

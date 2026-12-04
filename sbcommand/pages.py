@@ -380,7 +380,8 @@ class EqPage(Page):
         self.sw.setToolTip("Equalizer on/off")
         self.sw.toggled.connect(lambda on: self.card.set(C.EQ_ON, on))
         self.header("Equalizer", self.sw, [info_button(lambda: (
-            "A 10-band graphic EQ on the AE-9's DSP, with Creative's 20 presets.\n\n"
+            f"A 10-band graphic EQ on the AE-9's DSP, with Creative's "
+            f"{len(self.card.items(C.EQ_PRESET))} presets.\n\n"
             "Drag a point (or scroll over it) to change a band by 1 dB. Pre-gain, on the left, "
             "lowers the level going into the EQ so boosts don't clip.\n\n"
             "Save your own curves with +. The EQ is heard when Direct Mode is off and SBX is on "
@@ -584,7 +585,7 @@ class PlaybackPage(Page):
         # silent headphones are easy to mistake for a broken install
         self.hp_hint = Banner("Headphones are plugged into the head unit, but the card plays "
                               "on Speakers.", "Use Headphones")
-        self.hp_hint.button.clicked.connect(lambda: C.set_output(self.card, "headphones"))
+        self.hp_hint.button.clicked.connect(lambda: self.ctx.set_output("headphones"))
         later = QPushButton("Not now")
         later.setCursor(Qt.PointingHandCursor)
         later.clicked.connect(self._hp_hint_later)
@@ -601,7 +602,7 @@ class PlaybackPage(Page):
         self.group.addButton(self.r_direct, 2)
         self._output_states = {0: "speakers", 1: "headphones", 2: "direct"}
         self.group.idClicked.connect(
-            lambda i: C.set_output(self.card, self._output_states.get(i, "speakers")))
+            lambda i: self.ctx.set_output(self._output_states.get(i, "speakers")))
 
         def out_row(radio, icon_name, title):
             w = QWidget()
@@ -3503,7 +3504,7 @@ class MixerPage(Page):
         self.chan_rows.setVerticalSpacing(8)
         self.chan_rows.setColumnStretch(1, 1)
         chan_box.addLayout(self.chan_rows)
-        self.no_chan = label("No AE-9 output in PipeWire.", "muted")
+        self.no_chan = label(C.for_card("No AE-9 output in PipeWire."), "muted")
         chan_box.addWidget(self.no_chan)
         tools = QHBoxLayout()
         self.link = QPushButton(" Link channels")
@@ -3974,20 +3975,25 @@ class SettingsPage(Page):
              "Playback rates: " + ("/".join(f"{r / 1000:g}" for r in pipewire.card_rates(
                  rates, C.plays_176k4())) + " kHz" if rates in ("0", "1", "2") else "?") +
              f" · sample bits: {bits or '?'}"),
-            "Driver options: " + (" · ".join(
-                f"{p}={C.module_param(p)}" for p in DEVICE_PARAMS if C.module_param(p) is not None)
-                or "none"),
             f"PipeWire sink: {n.sink['name'] if n.sink else '—'}",
             f"PipeWire source: {n.source['name'] if n.source else '—'}",
             f"Sound Blaster Command for Linux {__version__}",
         ]
+        # pcm_rates / pcm_bits / surround are the AE-9's module options: the
+        # other cards have their own rates and bit depth (the ZxR always uses
+        # 24 msbits in 32-bit words), so listing them would contradict the line
+        # above.
+        if C.is_ae9():
+            lines.insert(3, "Driver options: " + (" · ".join(
+                f"{p}={C.module_param(p)}" for p in DEVICE_PARAMS if C.module_param(p) is not None)
+                or "none"))
         if C.feature("speaker_setup", True):
             lines.insert(3, "5.1 rates: " + "/".join(
                 f"{r / 1000:g}" for r in pipewire.playable_now(True, True)) + " kHz"
                 " · DSP mode: " + "/".join(
                     f"{r / 1000:g}" for r in pipewire.playable_now(False, False)) + " kHz")
         self.info.setText("<br>".join(lines))
-        self.rates_banner.setVisible(rates == "0")
+        self.rates_banner.setVisible(C.is_ae9() and rates == "0")
         self.phantom_box.setVisible(self.card.has(C.HU_PHANTOM) and self.card.writable(C.HU_PHANTOM))
         self.dsd_box.setVisible(C.has_native_dsd())
         self.dsd.blockSignals(True)

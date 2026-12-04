@@ -255,6 +255,11 @@ def change(card, settings, cmd, arg, extra=()):
             return False, ERRORS[err]
     else:
         return False, f"unknown command {cmd!r}"
+    if not err and C.is_zxr() and cmd in ("direct", "output"):
+        # ZxR: the processed and Direct Stereo outputs are different PipeWire
+        # PCMs, so move the card profile with Output Select (no-op without
+        # the creative-zxr.conf profile set).
+        pipewire.switch_zxr_output(C.direct_on(card))
     return (True, "") if not err else (False, f"{cmd}: {errno.errorcode.get(err, err)}")
 
 
@@ -267,7 +272,10 @@ def toggled_arg(card, cmd):
         return "0" if C.direct_on(card) else "1"
     if cmd == "sbx":
         return "0" if card.get(C.SBX, False) else "1"
-    return "speakers" if C.output_state(card) == "headphones" else "headphones"
+    state = C.output_state(card)
+    if state == "direct":
+        state = C.last_output_state()
+    return "speakers" if state == "headphones" else "headphones"
 
 
 def state_text(card, cmd):
