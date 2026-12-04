@@ -315,11 +315,11 @@ class PipeWireTest(ZxrCase):
         objs = [node(1, "Audio/Sink", "alsa_output.pci-x.analog-stereo", "ZxR ACM", "hw:ZxR,0"),
                 node(2, "Audio/Source", "alsa_input.pci-x.analog-stereo", "ZxR Mic", "hw:ZxR,0"),
                 node(3, "Audio/Source", "alsa_input.pci-x.what_u_hear", "ZxR What U Hear", "hw:ZxR,2"),
-                node(4, "Audio/Sink", "alsa_output.pci-x.optical_out", "ZxR Optical Out", "hw:ZxR,4")]
+                node(4, "Audio/Sink", "alsa_output.pci-x.optical_out", "Sound Blaster ZxR DBpro Optical Out", "hw:ZxR,4")]
         n = pipewire.Nodes(objs)
         self.assertEqual(n.sink["description"], "ZxR ACM")
         self.assertEqual(n.what_u_hear["description"], "ZxR What U Hear")
-        self.assertEqual(n.optical_out["description"], "ZxR Optical Out")
+        self.assertEqual(n.optical_out["description"], "Sound Blaster ZxR DBpro Optical Out")
 
 
 class CtlTest(ZxrCase):

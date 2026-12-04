@@ -10,7 +10,7 @@ the PC. Here the same loop runs in user space:
   -> the user's ffmpeg: AC-3 640 kbps or DTS (experimental), IEC 61937 framing
   -> aplay to the separate optical output (hw:AE9,4, driver 0.12.0) with the
      S/PDIF non-audio bit set, so the receiver decodes it.
-     On the ZxR the encoded stream goes to PCM 5 ("ZxR Optical Passthrough"),
+     On the ZxR the encoded stream goes to PCM 5 ("Sound Blaster ZxR DBpro Optical Passthrough"),
      which the driver marks non-audio per stream; What U Hear there is
      stereo, so the ZxR encoder sends 2.0, not 5.1.
 
@@ -120,7 +120,7 @@ def missing(mode, nodes=None):
         # PCM 5 shares the optical DMA with PCM 4 and has no IEC958 control of
         # its own: it must exist, and the ordinary optical sink is optional.
         if not C.has_playback_pcm(optical_pcm_device()):
-            return C.for_card("Needs the ZxR Optical Passthrough PCM (driver 0.14.0 "
+            return C.for_card("Needs the Sound Blaster ZxR DBpro Optical Passthrough PCM (driver 0.14.0 "
                               "with ZxR support).")
     elif not (nodes.optical_out or C.has_playback_pcm(C.OPTICAL_OUT_PCM)):
         return "Needs driver 0.12.0 or newer (optical as its own output)."
