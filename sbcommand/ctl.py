@@ -255,10 +255,12 @@ def change(card, settings, cmd, arg, extra=()):
             return False, ERRORS[err]
     else:
         return False, f"unknown command {cmd!r}"
-    if not err and C.is_zxr() and cmd in ("direct", "output"):
-        # ZxR: the processed and Direct Stereo outputs are different PipeWire
-        # PCMs, so move the card profile with Output Select (no-op without
-        # the creative-zxr.conf profile set).
+    if not err and C.is_zxr() and not C.single_output() and cmd in ("direct", "output"):
+        # Fallback for a ZxR model without the single_output feature: its
+        # processed and Direct Stereo outputs were different PipeWire PCMs, so
+        # move the card profile with Output Select (no-op without the
+        # creative-zxr.conf profile set). The registered ZxR is single_output:
+        # PCM 0 plays Direct Stereo too, and only the ALSA control moves.
         pipewire.switch_zxr_output(C.direct_on(card))
     return (True, "") if not err else (False, f"{cmd}: {errno.errorcode.get(err, err)}")
 

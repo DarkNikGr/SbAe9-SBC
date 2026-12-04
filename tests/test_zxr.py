@@ -67,6 +67,8 @@ class DetectionTest(ZxrCase):
         self.assertTrue(C.is_zxr())
         self.assertFalse(C.is_ae9())
         self.assertTrue(C.feature("direct_select"))
+        self.assertTrue(C.feature("single_output"))
+        self.assertTrue(C.single_output())
         self.assertTrue(C.feature("optical_out"))
         self.assertFalse(C.has_encoder())
         self.assertFalse(C.has_native_dsd())
@@ -126,8 +128,8 @@ class ControlMapTest(ZxrCase):
         self.assertEqual(self.card("Output Select"), 2)
         self.assertTrue(C.direct_on(card))
         self.assertEqual(C.last_output_state(), "headphones")
-        self.assertEqual(C.playback_pcm(card), "pcm1p")
-        self.assertEqual(C.playback_pcm(), "pcm1p")      # the open mixer
+        self.assertEqual(C.playback_pcm(card), "pcm0p")   # PCM 0 plays Direct too
+        self.assertEqual(C.playback_pcm(), "pcm0p")       # the open mixer
         self.assertEqual(C.set_direct(card, False), 0)
         self.assertEqual(self.card("Output Select"), 0)   # headphones came back
         self.assertFalse(C.direct_on(card))
@@ -187,9 +189,10 @@ class ControlMapTest(ZxrCase):
 
 
 class ProfileSwitchTest(ZxrCase):
-    """The ZxR's processed (PCM 0) and Direct Stereo (PCM 1) outputs are
-    separate card profiles: Output Select alone would leave PipeWire on the
-    PCM the driver gates."""
+    """The ZxR is one PipeWire output/sink: PCM 0 plays both the processed
+    outputs and Direct Stereo, so Output Select must move without switching
+    the card profile. The old per-PCM profile helpers stay for models without
+    the single_output feature."""
 
     NAMES = ["output:stereo-fallback+input:stereo-fallback",
              "basic:output:stereo-fallback+input:stereo-fallback",
@@ -224,7 +227,7 @@ class ProfileSwitchTest(ZxrCase):
         empty = mock.Mock(card_profiles=lambda: [], card_profile=lambda: "off", sink=None)
         self.assertIsNone(pipewire.zxr_direct_profile(empty))
 
-    def test_context_moves_the_profile_and_remembers_optical(self):
+    def test_context_leaves_the_profile_alone(self):
         n = self.Node(self.NAMES[2])        # stereo + optical out
         switched = []
 
@@ -239,27 +242,36 @@ class ProfileSwitchTest(ZxrCase):
                 mock.patch.object(self.ctx, "switch_card_profile", side_effect=switch):
             self.ctx.set_direct(True)
             self.settle()
-            self.assertEqual(n.current, self.NAMES[3])
+            self.assertEqual(n.current, self.NAMES[2])   # no profile move
             self.assertTrue(C.direct_on(self.ctx.card))
+            self.assertEqual(self.card("Output Select"), 2)
             self.ctx.set_direct(False)
             self.settle()
-            self.assertEqual(n.current, self.NAMES[2])   # optical out came back
+            self.assertEqual(n.current, self.NAMES[2])
             self.assertFalse(C.direct_on(self.ctx.card))
-        self.assertEqual(switched, [self.NAMES[3], self.NAMES[2]])
+            self.assertEqual(self.card("Output Select"), 1)   # speakers came back
+        self.assertEqual(switched, [])
 
-    def test_set_output_to_speakers_leaves_direct(self):
-        n = self.Node(self.NAMES[0])
+    def test_set_output_to_speakers_leaves_direct_without_a_profile_move(self):
+        n = self.Node(self.NAMES[2])        # stereo + optical out
+        switched = []
+
+        def switch(nodes, name):
+            switched.append(name)
+            n.current = name
+            return True
+
         pw = mock.Mock()
         pw.nodes = n
         with mock.patch.object(self.ctx, "pw", pw), \
-                mock.patch.object(self.ctx, "switch_card_profile",
-                                  side_effect=lambda nodes, name: setattr(n, "current", name) or True):
+                mock.patch.object(self.ctx, "switch_card_profile", side_effect=switch):
             self.ctx.set_direct(True)
             self.settle()
             self.ctx.set_output("speakers")
             self.settle()
         self.assertEqual(C.output_state(self.ctx.card), "speakers")
-        self.assertEqual(n.current, self.NAMES[0])
+        self.assertEqual(n.current, self.NAMES[2])       # optical out left alone
+        self.assertEqual(switched, [])
 
 
 class PipeWireTest(ZxrCase):
@@ -356,9 +368,9 @@ class CtlTest(ZxrCase):
         self.assertFalse(out["ok"])
         self.assertIn("24-bit", out["error"])
 
-    def test_playing_reads_pcm1p_in_direct(self):
+    def test_playing_reads_pcm0p_in_direct(self):
         proc = os.path.join(C.ae9.boards.ROOT, "proc", "asound", "ZxR",
-                            "pcm1p", "sub0")
+                            "pcm0p", "sub0")
         os.makedirs(proc, exist_ok=True)
         with open(os.path.join(proc, "hw_params"), "w") as f:
             f.write("rate: 48000\nchannels: 2\nformat: S32_LE\n")
@@ -366,20 +378,11 @@ class CtlTest(ZxrCase):
         code, st = self.ctl("status")
         self.assertTrue(st["playing"])
 
-    def test_direct_moves_the_zxr_profile(self):
-        names = ProfileSwitchTest.NAMES
-        n = ProfileSwitchTest.Node(names[0])
-
-        def switch(nodes, name):
-            n.current = name
-            return True
-
-        with mock.patch.object(ctl.pipewire, "Nodes", return_value=n), \
-                mock.patch.object(ctl.pipewire, "set_card_profile", side_effect=switch):
+    def test_direct_does_not_move_the_zxr_profile(self):
+        with mock.patch.object(ctl.pipewire, "switch_zxr_output") as switch:
             self.ctl("direct", "1")
-            self.assertEqual(n.current, names[3])
             self.ctl("output", "speakers")
-            self.assertEqual(n.current, names[0])
+        switch.assert_not_called()
 
     def test_encoder_is_rejected(self):
         for cmd in ("encoder", "optical"):

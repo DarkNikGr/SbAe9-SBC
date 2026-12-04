@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""The ZxR audible test script: parsing and profile/sink choices, no audio.
+"""The ZxR audible test script: card/sink/control helpers, no audio.
 
 The script itself is a developer tool, not part of the app.  These tests only
 exercise its pure helpers (and its WAV writer); they never run pw-dump, amixer
@@ -35,17 +35,6 @@ def node(i, media, **props):
                      "params": {}}}
 
 
-def device(i, profiles, current):
-    return {"id": i, "type": "PipeWire:Interface:Device",
-            "info": {"props": {"media.class": "Audio/Device", "alsa.id": "ZxR",
-                               "alsa.card_name": "Sound Blaster ZxR",
-                               "device.name": "alsa_card.pci-0000_06_00.0"},
-                     "params": {"EnumProfile": [{"index": n, "name": p}
-                                                for n, p in enumerate(profiles)],
-                                "Profile": [{"index": profiles.index(current),
-                                             "name": current}]}}}
-
-
 class ParseTest(unittest.TestCase):
     def test_cards(self):
         cards = Z.parse_cards(CARDS)
@@ -69,51 +58,8 @@ class ParseTest(unittest.TestCase):
                          ("Speakers", ["Headphones", "Speakers", "Direct Stereo"]))
 
 
-class ProfileTest(unittest.TestCase):
-    NAMES = ["output:stereo-fallback+input:stereo-fallback",
-             "basic:output:stereo-fallback+input:stereo-fallback",
-             "output:stereo-fallback+output:optical_out+input:stereo-fallback",
-             "output:direct-stereo+input:stereo-fallback",
-             "basic:output:direct-stereo+input:stereo-fallback"]
-
-    def test_direct_is_the_exact_profile(self):
-        self.assertEqual(Z.pick_direct_profile(self.NAMES),
-                         "output:direct-stereo+input:stereo-fallback")
-
-    def test_direct_basic_fallback(self):
-        names = [n for n in self.NAMES if n != "output:direct-stereo+input:stereo-fallback"]
-        self.assertEqual(Z.pick_direct_profile(names),
-                         "basic:output:direct-stereo+input:stereo-fallback")
-
-    def test_no_direct_profile(self):
-        self.assertIsNone(Z.pick_direct_profile(self.NAMES[:2]))
-
-    def test_comparison_keeps_the_active_profile(self):
-        self.assertEqual(
-            Z.pick_comparison_profile(self.NAMES, self.NAMES[2]), self.NAMES[2])
-
-    def test_comparison_from_direct_uses_stereo(self):
-        self.assertEqual(
-            Z.pick_comparison_profile(self.NAMES, self.NAMES[3]), self.NAMES[0])
-
-    def test_comparison_from_direct_with_only_basic_stereo(self):
-        names = ["basic:output:stereo-fallback+input:stereo-fallback"] + self.NAMES[3:]
-        self.assertEqual(Z.pick_comparison_profile(names, names[1]), names[0])
-
-    def test_is_direct(self):
-        self.assertTrue(Z.is_direct_profile(self.NAMES[3]))
-        self.assertTrue(Z.is_direct_profile(self.NAMES[4]))
-        self.assertFalse(Z.is_direct_profile(self.NAMES[0]))
-
-
 class NodesTest(unittest.TestCase):
     CARD = {"index": 4, "id": "ZxR"}
-
-    def test_finds_device_and_prefers_direct_profile(self):
-        names = ProfileTest.NAMES
-        plain = device(55, names[:2], names[0])
-        rich = device(56, names, names[0])
-        self.assertEqual(Z.find_device([plain, rich], self.CARD)["id"], 56)
 
     def test_skips_ae9_nodes(self):
         ae9 = node(1, "Audio/Sink", **{"alsa.id": "AE9",
@@ -135,17 +81,22 @@ class NodesTest(unittest.TestCase):
                                           "node.name": "virtual",
                                           "node.virtual": "true"})
         self.assertEqual(Z.find_sink([optical, virtual, main, direct], self.CARD)["id"], 2)
-        self.assertEqual(Z.find_sink([optical, direct], self.CARD)["id"], 3)
 
-    def test_find_sink_follows_the_profile(self):
+    def test_prefers_pcm0_if_an_old_config_leaves_two_sinks(self):
         main = node(2, "Audio/Sink", **{"api.alsa.path": "hw:ZxR,0",
                                        "node.name": "sink-stereo"})
         direct = node(3, "Audio/Sink", **{"api.alsa.path": "hw:ZxR,1",
                                          "node.name": "sink-direct"})
-        self.assertEqual(
-            Z.find_sink([main, direct], self.CARD, Z.STEREO_PROFILE)["id"], 2)
-        self.assertEqual(
-            Z.find_sink([main, direct], self.CARD, Z.DIRECT_PROFILE)["id"], 3)
+        self.assertEqual(Z.find_sink([direct, main], self.CARD)["id"], 2)
+
+    def test_same_sink(self):
+        main = node(2, "Audio/Sink", **{"api.alsa.path": "hw:ZxR,0",
+                                       "node.name": "sink"})
+        direct = node(3, "Audio/Sink", **{"api.alsa.path": "hw:ZxR,1",
+                                         "node.name": "sink"})
+        self.assertTrue(Z.same_sink(main, main))
+        self.assertFalse(Z.same_sink(main, direct))
+        self.assertFalse(Z.same_sink(main, None))
 
     def test_sink_text(self):
         main = node(2, "Audio/Sink", **{"api.alsa.path": "hw:ZxR,0",

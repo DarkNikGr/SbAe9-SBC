@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Audible Direct Stereo / PipeWire profile-switch test for the ZxR.
+"""Audible Direct Stereo test for the ZxR (ALSA control only).
 
     ./tools/zxr_audible_test.py [--dry-run]
 
-The ZxR plays its processed output (Speakers/Headphones) on ALSA PCM 0 and
-Direct Stereo on PCM 1.  The driver gates whichever PCM is not selected, so
-moving "Output Select" alone leaves PipeWire on the wrong PCM and Direct
-Stereo is silent.  The card's profile set (creative-zxr.conf) exposes the two
-PCMs as separate card profiles; this script switches both and plays a short
-440 Hz tone through each one.
+The ZxR is one PipeWire output/sink: ALSA PCM 0 plays both the processed
+output (Speakers/Headphones) and Direct Stereo, and "Output Select" picks
+which one.  The script moves that control and plays a short 440 Hz tone
+through each value.  It never switches the card profile, so the desktop sink
+stays in place and the audio should follow the control with only a brief gap.
 
 It is a temporary test, not part of the app:
 
-  - no root and no config files: the card profile is switched at run time
-    (no save), only "Output Select" is written on the mixer, and every change
-    is restored even if the test fails or is interrupted;
+  - no root and no config files: only "Output Select" is written on the
+    mixer, no PipeWire card profile is changed, and every change is restored
+    even if the test fails or is interrupted;
+  - it checks that both tones go to the same PipeWire sink (same node);
   - the tone is quiet (12 % full scale) and the sink volume is capped at 20 %
     while it plays;
-  - requires a running desktop PipeWire session (pw-dump, pw-cli, pw-play,
-    wpctl) and amixer.
+  - requires a running desktop PipeWire session (pw-dump, pw-play, wpctl)
+    and amixer.
 """
 
 import argparse
@@ -38,16 +38,13 @@ import wave
 
 OUTPUT_CONTROL = "Output Select"
 DIRECT_ITEM = "Direct Stereo"
-DIRECT_PROFILE = "output:direct-stereo+input:stereo-fallback"
-BASIC_DIRECT_PROFILE = "basic:" + DIRECT_PROFILE
-STEREO_PROFILE = "output:stereo-fallback+input:stereo-fallback"
-BASIC_STEREO_PROFILE = "basic:" + STEREO_PROFILE
+PROCESSED_ITEMS = ("Speakers", "Headphones")
 
 TONE_HZ = 440.0
 TONE_SECONDS = 1.2
 TONE_AMPLITUDE = 0.12        # 12 % full scale: audible, never loud
 TEST_VOLUME = 0.20           # sink volume cap while the tone plays
-PROFILE_TIMEOUT = 6.0
+OUTPUT_TIMEOUT = 3.0
 POLL_SECONDS = 0.10
 
 
@@ -136,69 +133,6 @@ def is_zxr_props(props, card):
     return False
 
 
-def find_device(objs, card):
-    """The ZxR's PipeWire Audio/Device object, preferring one with the direct
-    profile loaded, or None."""
-    found = []
-    for o in objs:
-        info = o.get("info") or {}
-        props = info.get("props") or {}
-        if props.get("media.class") == "Audio/Device" and is_zxr_props(props, card):
-            found.append(o)
-    if not found:
-        return None
-    found.sort(key=lambda d: DIRECT_PROFILE not in profile_names(d))
-    return found[0]
-
-
-def profile_names(device):
-    params = ((device.get("info") or {}).get("params") or {})
-    return [p.get("name") for p in params.get("EnumProfile") or [] if p.get("name")]
-
-
-def current_profile(device):
-    params = ((device.get("info") or {}).get("params") or {})
-    for p in params.get("Profile") or []:
-        if p.get("name"):
-            return p["name"]
-    return None
-
-
-def is_direct_profile(name):
-    return bool(name) and (name.startswith("output:direct-stereo")
-                           or name.startswith("basic:output:direct-stereo"))
-
-
-def pick_direct_profile(profiles):
-    """The exact Direct Stereo profile the test asks for, then the basic twin,
-    then whatever direct profile this card's config offers."""
-    for name in (DIRECT_PROFILE, BASIC_DIRECT_PROFILE):
-        if name in profiles:
-            return name
-    for name in profiles:
-        if is_direct_profile(name):
-            return name
-    return None
-
-
-def pick_comparison_profile(profiles, current):
-    """The processed (PCM 0) profile to compare against.  Normally the one
-    already active; if the test starts in Direct Stereo, the stock stereo
-    fallback instead."""
-    if current and not is_direct_profile(current) and current in profiles:
-        return current
-    for name in (STEREO_PROFILE, BASIC_STEREO_PROFILE):
-        if name in profiles:
-            return name
-    for name in profiles:
-        if "stereo-fallback" in name and not is_direct_profile(name):
-            return name
-    for name in profiles:
-        if name not in ("off", "pro-audio") and not is_direct_profile(name):
-            return name
-    return None
-
-
 def _is_optical(props):
     path = str(props.get("api.alsa.path", ""))
     text = (str(props.get("node.name", "")) + " "
@@ -206,12 +140,12 @@ def _is_optical(props):
     return bool(re.search(r",\s*4$", path)) or "optical" in text
 
 
-def find_sink(objs, card, profile=None):
+def find_sink(objs, card):
     """The ZxR's main (non-optical) sink node, or None.
 
-    When `profile` is given, prefer the PCM that profile plays (PCM 1 for
-    Direct Stereo, PCM 0 otherwise), so a stale sink left over from the old
-    profile during a switch is not mistaken for the new one.
+    With one output there should be a single sink.  If an old configuration
+    still leaves a second one, prefer PCM 0 (the one that plays both outputs)
+    and then a sink that is not suspended.
     """
     sinks = []
     for o in objs:
@@ -225,20 +159,20 @@ def find_sink(objs, card, profile=None):
     if not sinks:
         return None
 
-    wanted = None
-    if profile:
-        wanted = "1" if is_direct_profile(profile) else "0"
-
     def score(o):
         props = (o.get("info") or {}).get("props") or {}
         path = str(props.get("api.alsa.path", ""))
         m = re.search(r",\s*([0-9]+)$", path)
         pcm = m.group(1) if m else None
         state = (o.get("info") or {}).get("state")
-        return (wanted is not None and pcm != wanted,
-                wanted is None and pcm not in (None, "0"),
-                state == "suspended", str(props.get("node.name", "")))
+        return (pcm not in (None, "0"), state == "suspended",
+                str(props.get("node.name", "")))
     return min(sinks, key=score)
+
+
+def same_sink(before, after):
+    """Whether both objects are the same PipeWire node (the sink stayed put)."""
+    return bool(before) and bool(after) and before.get("id") == after.get("id")
 
 
 def sink_text(node):
@@ -262,45 +196,7 @@ def pw_dump():
     return objs
 
 
-# --- profile / mixer / volume ------------------------------------------------------
-def switch_profile(device, name):
-    """Change the card profile at run time (no save: nothing persists)."""
-    profiles = profile_names(device)
-    if name not in profiles:
-        raise TestError(f"profile {name!r} is not offered; available: "
-                        + ", ".join(profiles))
-    index = next(p.get("index") for p in
-                 (((device.get("info") or {}).get("params") or {}).get("EnumProfile") or [])
-                 if p.get("name") == name)
-    p = run(["pw-cli", "set-param", str(device["id"]), "Profile",
-             f"{{ index: {index} }}"], timeout=8)
-    if p.returncode == 0:
-        return
-    devname = ((device.get("info") or {}).get("props") or {}).get("device.name")
-    if devname:
-        q = run(["pactl", "set-card-profile", devname, name], timeout=8)
-        if q.returncode == 0:
-            return
-    detail = (p.stderr or p.stdout or "").strip()
-    raise TestError(f"could not switch card profile to {name!r}"
-                    + (f": {detail}" if detail else ""))
-
-
-def wait_profile(card, name, timeout=PROFILE_TIMEOUT):
-    """Wait until the card profile is `name` and its sink exists."""
-    end = time.monotonic() + timeout
-    last = None
-    while time.monotonic() < end:
-        objs = pw_dump()
-        device = find_device(objs, card)
-        last = current_profile(device) if device else None
-        sink = find_sink(objs, card, name)
-        if last == name and sink:
-            return device, sink
-        time.sleep(POLL_SECONDS)
-    raise TestError(f"card profile did not become {name!r} (still {last!r})")
-
-
+# --- mixer / volume ----------------------------------------------------------------
 def parse_amixer(text):
     """(current item, items) from `amixer sget` output."""
     m = re.search(r"^\s*Items:\s*(.+)$", text, re.M)
@@ -318,7 +214,7 @@ def amixer_set(card, value, control=OUTPUT_CONTROL):
     run_ok(["amixer", "-c", str(card["index"]), "sset", control, value])
 
 
-def wait_output(card, item, timeout=3.0):
+def wait_output(card, item, timeout=OUTPUT_TIMEOUT):
     end = time.monotonic() + timeout
     last = None
     while time.monotonic() < end:
@@ -396,11 +292,10 @@ def play_tone(sink, path):
 
 
 # --- snapshot / restore ------------------------------------------------------------
-def take_snapshot(card, device, sink):
+def take_snapshot(card, sink):
     output, items = amixer_get(card)
     volume, muted = wpctl_volume(sink["id"]) if sink else (None, False)
     return {
-        "profile": current_profile(device),
         "output": output,
         "items": items,
         "sink_name": (((sink or {}).get("info") or {}).get("props") or {}).get("node.name"),
@@ -410,17 +305,10 @@ def take_snapshot(card, device, sink):
 
 
 def restore(card, snapshot):
-    """Put back profile, Output Select, sink volume and mute state.  Returns a
-    list of human-readable errors (empty when fully restored)."""
+    """Put back Output Select, sink volume and mute state.  Returns a list of
+    human-readable errors (empty when fully restored).  The card profile is
+    never touched, so there is nothing to restore there."""
     errors = []
-    try:
-        objs = pw_dump()
-        device = find_device(objs, card)
-        if device and snapshot["profile"] and current_profile(device) != snapshot["profile"]:
-            switch_profile(device, snapshot["profile"])
-            wait_profile(card, snapshot["profile"])
-    except TestError as e:
-        errors.append(f"profile: {e}")
 
     try:
         current, items = amixer_get(card)
@@ -433,9 +321,7 @@ def restore(card, snapshot):
     try:
         if snapshot["volume"] is not None:
             objs = pw_dump()
-            device = find_device(objs, card)
-            profile = current_profile(device) if device else snapshot["profile"]
-            sink = find_sink(objs, card, profile)
+            sink = find_sink(objs, card)
             if sink and snapshot["sink_name"]:
                 for o in objs:
                     props = ((o.get("info") or {}).get("props") or {})
@@ -453,7 +339,7 @@ def restore(card, snapshot):
 
 def block_interrupts():
     """Ignore Ctrl-C / SIGTERM while restoring, so a second interrupt cannot
-    leave the card on the test profile.  Returns the previous handlers."""
+    leave the card on the test output.  Returns the previous handlers."""
     old = []
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:
@@ -474,13 +360,14 @@ def unblock_interrupts(old):
 
 
 # --- main --------------------------------------------------------------------------
-def print_state(label, device, sink):
-    print(f"{label} profile: {current_profile(device) or '(unknown)'}")
+def print_state(label, card, sink):
+    output, _ = amixer_get(card)
+    print(f"{label} {OUTPUT_CONTROL}: {output or '(unknown)'}")
     print(f"{label} sink:    {sink_text(sink)}")
 
 
 def run_test(args):
-    for tool in ("pw-dump", "pw-cli", "pw-play", "amixer", "wpctl"):
+    for tool in ("pw-dump", "pw-play", "amixer", "wpctl"):
         if not shutil.which(tool):
             raise TestError(f"{tool} not found; is the desktop PipeWire session up?")
 
@@ -488,12 +375,7 @@ def run_test(args):
     print(f"ZxR: {card['id']} (card {card['index']}, {card['longname']})")
 
     objs = pw_dump()
-    device = find_device(objs, card)
-    if not device:
-        raise TestError("the ZxR is not in PipeWire; is its card profile loaded?")
-    profiles = profile_names(device)
-    active = current_profile(device)
-    sink = find_sink(objs, card, active)
+    sink = find_sink(objs, card)
     if not sink:
         raise TestError("the ZxR has no main audio sink in PipeWire")
 
@@ -501,27 +383,21 @@ def run_test(args):
     if DIRECT_ITEM not in items:
         raise TestError(f"'{OUTPUT_CONTROL}' has no {DIRECT_ITEM!r} item (has: "
                         + ", ".join(items) + ")")
-    direct = pick_direct_profile(profiles)
-    if not direct:
-        raise TestError("the card's profile set has no Direct Stereo profile (is "
-                        "creative-zxr.conf loaded?)")
-    comparison = pick_comparison_profile(profiles, active)
-    if not comparison:
-        raise TestError("the card has no processed (stereo-fallback) profile to compare")
-    comparison_output = output if output and output != DIRECT_ITEM else next(
-        (i for i in ("Speakers", "Headphones") if i in items),
+    processed = output if output and output != DIRECT_ITEM else next(
+        (i for i in PROCESSED_ITEMS if i in items),
         next((i for i in items if i != DIRECT_ITEM), None))
+    if not processed:
+        raise TestError(f"'{OUTPUT_CONTROL}' has no processed (Speakers/Headphones) item")
 
-    snapshot = take_snapshot(card, device, sink)
-    print(f"current profile: {snapshot['profile'] or '(unknown)'}")
+    snapshot = take_snapshot(card, sink)
     print(f"current {OUTPUT_CONTROL}: {snapshot['output']!r}")
     print(f"current sink: {sink_text(sink)}")
-    print(f"comparison profile: {comparison}")
-    print(f"Direct Stereo profile: {direct}")
+    print(f"processed output: {processed}")
+    print("mode: ALSA Output Select only (no card-profile switch)")
     print(f"tone: {TONE_HZ:g} Hz, {TONE_SECONDS:g} s, amplitude {TONE_AMPLITUDE:.0%}; "
           f"volume capped at {TEST_VOLUME:.0%}")
     if args.dry_run:
-        print("dry run: no profile, mixer or volume change, and no tone played.")
+        print("dry run: no mixer or volume change, and no tone played.")
         return 0
 
     tone = os.path.join(tempfile.gettempdir(), f"zxr-audible-{os.getpid()}.wav")
@@ -529,31 +405,34 @@ def run_test(args):
         make_tone(tone)
         cap_sink_volume(sink, snapshot["volume"], snapshot["muted"])
 
-        print("\n-- Direct Stereo (PCM 1) --")
-        if active != direct:
-            switch_profile(device, direct)
-            device, sink = wait_profile(card, direct)
+        print("\n-- Direct Stereo (same sink) --")
         if output != DIRECT_ITEM:
             amixer_set(card, DIRECT_ITEM)
             wait_output(card, DIRECT_ITEM)
+        after = find_sink(pw_dump(), card)
+        if not same_sink(sink, after):
+            raise TestError("the sink changed after Output Select moved: "
+                            f"{sink_text(sink)} -> {sink_text(after)}")
+        sink = after
         cap_sink_volume(sink, snapshot["volume"], snapshot["muted"])
-        print_state("now", device, sink)
+        print_state("now", card, sink)
         print("playing 440 Hz tone through Direct Stereo...")
         play_tone(sink, tone)
 
-        print("\n-- processed output (PCM 0) --")
-        if comparison != current_profile(device):
-            switch_profile(device, comparison)
-            device, sink = wait_profile(card, comparison)
-        if comparison_output:
-            amixer_set(card, comparison_output)
-            wait_output(card, comparison_output)
+        print("\n-- processed output (same sink) --")
+        amixer_set(card, processed)
+        wait_output(card, processed)
+        after = find_sink(pw_dump(), card)
+        if not same_sink(sink, after):
+            raise TestError("the sink changed after Output Select moved: "
+                            f"{sink_text(sink)} -> {sink_text(after)}")
+        sink = after
         cap_sink_volume(sink, snapshot["volume"], snapshot["muted"])
-        print_state("now", device, sink)
+        print_state("now", card, sink)
         print("playing 440 Hz tone through the processed output...")
         play_tone(sink, tone)
 
-        print("\nBoth tones finished.")
+        print("\nBoth tones finished through the same sink.")
         return 0
     finally:
         old = block_interrupts()
@@ -569,11 +448,11 @@ def run_test(args):
             print("WARNING: could not restore everything:", file=sys.stderr)
             for err in errors:
                 print(f"  - {err}", file=sys.stderr)
-            print(f"Restore by hand: profile {snapshot['profile']!r}, "
-                  f"'{OUTPUT_CONTROL}' {snapshot['output']!r}.", file=sys.stderr)
+            print(f"Restore by hand: '{OUTPUT_CONTROL}' {snapshot['output']!r}.",
+                  file=sys.stderr)
         else:
-            print(f"Restored profile {snapshot['profile']!r}, "
-                  f"'{OUTPUT_CONTROL}' {snapshot['output']!r}, and the sink volume.")
+            print(f"Restored '{OUTPUT_CONTROL}' {snapshot['output']!r} "
+                  "and the sink volume.")
 
 
 def _sigterm(_signum, _frame):
@@ -583,7 +462,7 @@ def _sigterm(_signum, _frame):
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Play a tone through the ZxR's Direct Stereo and processed "
-                    "outputs, switching the card profile and Output Select.")
+                    "outputs on the same sink, moving only Output Select.")
     parser.add_argument("--dry-run", action="store_true",
                         help="check detection and print the plan; change nothing")
     args = parser.parse_args(argv)

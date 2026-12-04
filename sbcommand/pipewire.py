@@ -333,11 +333,12 @@ def set_card_profile(nodes, name):
     return _run("pactl", "set-card-profile", nodes.device["name"], name) is not None
 
 
-# The ZxR's two playback paths are different ALSA PCMs (0: processed
-# speakers/headphones, 1: Direct Stereo), and the driver only lets the selected
-# one start. The card profile set exposes them as separate PipeWire profiles,
-# so changing "Output Select" alone is not enough: the profile has to move too,
-# or PipeWire keeps the stream on the gated PCM and Direct Stereo is silent.
+# Fallback for a ZxR model without the single_output feature: its processed
+# output (Speakers/Headphones) and Direct Stereo were different ALSA PCMs (0
+# and 1), and the driver only let the selected one start. The card profile set
+# exposed them separately, so changing "Output Select" alone left PipeWire on
+# the gated PCM. The registered ZxR is single_output: PCM 0 plays both and the
+# desktop keeps one sink, so these helpers aren't used for it.
 ZXR_STEREO = "output:stereo-fallback"
 ZXR_DIRECT = "output:direct-stereo"
 
@@ -384,9 +385,10 @@ def zxr_is_direct_profile(name):
 
 
 def switch_zxr_output(direct):
-    """Move the ZxR's PipeWire profile to the PCM its Output Select picks.
-    False when there is no profile set (the stock ACP fallback), so callers
-    keep the control-only behaviour there."""
+    """Fallback for a ZxR model without single_output: move its PipeWire
+    profile to the PCM its Output Select picks. False when there is no profile
+    set (the stock ACP fallback), so callers keep the control-only behaviour
+    there. The registered ZxR never gets here (C.single_output())."""
     n = Nodes()
     target = zxr_direct_profile(n) if direct else zxr_stereo_profile(n)
     if target and target != n.card_profile():

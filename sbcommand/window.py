@@ -160,7 +160,7 @@ class Context(QObject):
             return
 
         def run():
-            if C.is_zxr():
+            if C.is_zxr() and not C.single_output():
                 if on:
                     # before the profile switch: it (ACP) may move Output
                     # Select to Direct Stereo itself, losing the output to
@@ -186,20 +186,25 @@ class Context(QObject):
             (leave_to is not None and C.output_state(self.card) != leave_to)))
 
     def set_output(self, state):
-        """Pick speakers/headphones/Direct Stereo on the managed card, moving
-        the ZxR's PipeWire profile with it (PCM 0 vs PCM 1)."""
+        """Pick speakers/headphones/Direct Stereo on the managed card. On a
+        single-output card (the ZxR) that is only the ALSA control, so leaving
+        Direct Stereo is a direct write too; the older ZxR fallback also moves
+        the PipeWire profile with it (PCM 0 vs PCM 1)."""
         if state == "direct":
             self.set_direct(True)
+        elif C.single_output():
+            C.set_output(self.card, state)
         elif C.is_zxr() and C.direct_on(self.card):
             self.set_direct(False, leave_to=state)
         else:
             C.set_output(self.card, state)
 
     def _zxr_output_profile(self, direct):
-        """The ZxR plays Direct Stereo on PCM 1 and the processed outputs on
-        PCM 0; the card's profile set has one profile each, so switch it with
-        Output Select. The processed profile is remembered (optical out and
-        inputs included) and put back when Direct Mode ends."""
+        """Fallback for a ZxR model without the single_output feature: the
+        processed outputs (PCM 0) and Direct Stereo (PCM 1) were separate card
+        profiles, so switch it with Output Select. The processed profile is
+        remembered (optical out and inputs included) and put back when Direct
+        Mode ends. The registered ZxR is single_output, so this isn't used."""
         n = self.pw.nodes
         cur = n.card_profile()
         if direct:

@@ -861,8 +861,14 @@ def set_direct(card, on):
 
 
 def playback_pcm(card=None):
-    """The playback PCM the card's main stream is on: pcm1p while the ZxR
-    plays Direct Stereo, else pcm0p."""
+    """The playback PCM the card's main stream is on.
+
+    A single-output card (the ZxR) plays every output on pcm0p, including
+    Direct Stereo, so its stream never moves. Otherwise: pcm1p while the ZxR
+    plays Direct Stereo (models without the single_output feature), else
+    pcm0p."""
+    if feature("single_output"):
+        return "pcm0p"
     if card is not None:
         return "pcm1p" if feature("direct_select") and direct_on(card) else "pcm0p"
     if not feature("direct_select") or _LIVE is None:
@@ -1007,8 +1013,9 @@ def model():
 def feature(name, default=None):
     """A profile feature of the managed card (see sbae9kit.boards: head_unit,
     optical_in, direct_51, dsd, hp_gain, optical_out_max, dac_filters, lighting,
-    speaker_setup, and the rate model: direct_rates, dsp_rates, mic_rates,
-    whu_rates, formats; the AE-7's are driver kit 11's, provisional until 0.13.0)."""
+    speaker_setup, single_output, and the rate model: direct_rates, dsp_rates,
+    mic_rates, whu_rates, formats; the AE-7's are driver kit 11's, provisional
+    until 0.13.0)."""
     return model().features.get(name, default)
 
 
@@ -1021,6 +1028,13 @@ def is_ae9():
 def is_zxr():
     """The managed card is a Sound Blaster ZxR."""
     return model().key == "zxr"
+
+
+def single_output():
+    """The card has one PipeWire output/sink: picking Speakers, Headphones or
+    Direct Stereo writes only the ALSA control (the ZxR). No card-profile move
+    is needed, so the desktop keeps the same sink and only the stream reopens."""
+    return bool(feature("single_output", False))
 
 
 def eq_zero():

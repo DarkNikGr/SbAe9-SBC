@@ -44,6 +44,7 @@ _FEATURES = {
     "scout": False,              # no Scout Mode control
     "output_select": True,       # one "Output Select": Headphones/Speakers/Direct Stereo
     "direct_select": True,       # Direct Mode is a value of that control
+    "single_output": True,       # one PipeWire sink; PCM 0 plays every output
     "master_step": 1.0,          # Master Playback Volume: 0..90, 1 dB per step
     "master_switch": False,      # no Master Playback Switch
     "eq_zero": 0,                # EQ -120..120, 0 = 0 dB
