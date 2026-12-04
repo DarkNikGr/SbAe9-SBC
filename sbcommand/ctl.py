@@ -323,7 +323,7 @@ def main(argv):
             print(json.dumps(status(card, settings)))
             return 0
         if argv[0] in ("encoder", "encoder-run", "encoder-cleanup", "optical"):
-            if C.is_zxr():
+            if not C.has_encoder():
                 print(json.dumps({"ok": False,
                                   "error": C.for_card("This card has no optical encoder.")}))
                 return 1

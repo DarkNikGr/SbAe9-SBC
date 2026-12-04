@@ -35,7 +35,9 @@ _FEATURES = {
     "optical_out_max": 96000,    # the ZxR optical output tops out at 96 kHz
     "dac_filters": 0,
     "lighting": False,
-    "encoder": False,            # no AC-3 / DTS encoder
+    "encoder": True,             # AC-3 / DTS encoded on the PC to PCM 5
+    "encoder_pcm": 5,            # PCM 5 marks its own stream non-audio
+    "encoder_51": False,         # What U Hear is 48 kHz stereo only
     "aux_in": False,
     "line_in": False,
     "input_select": False,

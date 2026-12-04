@@ -3,6 +3,14 @@
 Sound Blaster Command for Linux: the UI for the Creative Sound Blaster AE-9
 driver ([SbAe9-Drv](https://github.com/3xHelix/SbAe9-Drv)).
 
+## Unreleased
+
+- ZxR: the Encoder page now works. AC-3 (or experimental DTS) is encoded on
+  the PC and played to the ZxR's PCM 5 passthrough, whose driver marks the
+  stream non-audio itself (PCM 4's IEC958 control is left alone). The ZxR's
+  What U Hear is stereo, so the encoder sends 2.0; for 5.1 play a pre-encoded
+  AC-3/DTS file with `ae9-optical-passthrough`.
+
 ## 0.25.0 (2026-12-04)
 
 Pairs with

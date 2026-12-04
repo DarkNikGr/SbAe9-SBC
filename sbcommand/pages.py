@@ -783,9 +783,14 @@ class PlaybackPage(Page):
         self.plays.setMinimumWidth(340)
         self.plays.activated.connect(self._pick_plays)
         mr.addWidget(self.plays)
-        mr.addWidget(info_button(lambda: OPTICAL_PLAYS_TIP if C.is_ae9() else OPTICAL_PLAYS_TIP + (
-            "\n\nThe AE-7 has no mirror with driver 0.14.0, and no encoder yet: those two "
-            "aren't offered on it.")))
+        mr.addWidget(info_button(lambda: (
+            OPTICAL_PLAYS_TIP if C.is_ae9() else
+            OPTICAL_PLAYS_TIP + (
+                "\n\nThe ZxR's What U Hear is stereo, so its encoder sends 2.0. For 5.1, "
+                "play a pre-encoded AC-3/DTS file with ae9-optical-passthrough.") if C.is_zxr()
+            else OPTICAL_PLAYS_TIP + (
+                "\n\nThe AE-7 has no mirror with driver 0.14.0, and no encoder yet: those two "
+                "aren't offered on it."))))
         mr.addStretch()
         sb.addWidget(self.plays_row)
         self.plays_note = label("", "hint", wrap=True)
@@ -1444,7 +1449,10 @@ class PlaybackPage(Page):
                         or f"Picked, but not running: see journalctl --user -u {encoder.UNIT}.")
         else:
             note = ("Surround to a receiver, encoded on the PC: the Encoder page has the "
-                    "details and the DTS choice.")
+                    "details and the DTS choice." if C.feature("encoder_51", True) else
+                    "AC-3 / DTS to a receiver, encoded on the PC; the ZxR's What U Hear is "
+                    "stereo, so it sends 2.0. For 5.1, use ae9-optical-passthrough with an "
+                    "AC-3/DTS file.")
         self.plays_note.setText(note)
 
     def _pick_plays(self, i):
@@ -3326,10 +3334,10 @@ class EncoderPage(Page):
 
     MODES = [
         ("off", "No Encoder",
-         "Optical plays PCM: the main output's mirror, or what apps play to AE-9 Optical Out."),
+         "Optical plays PCM: the main output's mirror, or what apps play to the optical out."),
         ("ac3", "AC-3 encoder",
          "Encodes everything the card plays into AC-3 (Dolby Digital compatible), 640 kbps, "
-         "so a receiver plays it as surround over one optical cable."),
+         "so a receiver decodes it over one optical cable."),
         ("dts", "DTS encoder (experimental)",
          "The same in DTS, through ffmpeg's experimental DTS encoder: it sounds a little "
          "worse than AC-3. For receivers that decode DTS but not AC-3."),
@@ -3376,10 +3384,11 @@ class EncoderPage(Page):
         self.lay.addSpacing(8)
         self.lay.addWidget(label(
             "To use an encoder:\n"
-            "• Connect your receiver to the AE-9's optical out, and play to the AE-9 as usual "
-            "(speakers or headphones): the encoder takes the card's own mix (What U Hear).\n"
+            f"• Connect your receiver to the {C.card_short()}'s optical out, and play to the "
+            "card as usual (speakers or headphones): the encoder takes the card's own mix "
+            "(What U Hear).\n"
             "• While it runs, the optical jack carries only the encoded stream: apps can't "
-            "play to AE-9 Optical Out, and the mirror of the main output (if on) stops.\n"
+            "play to the optical output, and the mirror of the main output (if on) stops.\n"
             "• It adds a delay of about 0.1–0.2 s: fine for films and music, noticeable in "
             "games.\n"
             + ("" if C.hp_live_upload() else
@@ -3387,9 +3396,12 @@ class EncoderPage(Page):
                "off (profiles load when every stream is stopped).\n") +
             "• It keeps running with this app closed and starts again at login, until you "
             "pick No Encoder.\n"
-            "• 5.1 needs the card on its 5.1 stream with the inputs on, and driver 0.12.1 or "
-            "newer; otherwise the encoder sends 2.0.\n"
-            "• It uses your own ffmpeg (Fedora: ffmpeg-free) and needs driver 0.12.0 or newer.",
+            + ("• 5.1 needs the card on its 5.1 stream with the inputs on, and driver 0.12.1 or "
+               "newer; otherwise the encoder sends 2.0.\n" if C.feature("encoder_51", True) else
+               "• The ZxR's What U Hear is stereo, so the encoder sends 2.0. For 5.1, play a "
+               "pre-encoded AC-3/DTS file with ae9-optical-passthrough: its PCM 5 sets the "
+               "non-audio bit itself.\n")
+            + "• It uses your own ffmpeg (Fedora: ffmpeg-free) and needs driver 0.12.0 or newer.",
             "hint", wrap=True))
         self.lay.addStretch()
         self._timer = QTimer(self, interval=2000)
@@ -3457,10 +3469,14 @@ class EncoderPage(Page):
             if mode != "off" and not running and not shown:
                 shown = f"See journalctl --user -u {encoder.UNIT} for why it stopped."
             if not shown and running and ch == 2:
-                shown = ("What U Hear is stereo in this card profile, so the encoder sends 2.0."
-                         if to_51 else
-                         "What U Hear is stereo here, so the encoder sends 2.0; 5.1 needs "
-                         "driver 0.12.1 and the card's 5.1 stream with the inputs on.")
+                if not C.feature("encoder_51", True):
+                    shown = ("The ZxR's What U Hear is stereo, so the encoder sends 2.0. "
+                             "For 5.1, use ae9-optical-passthrough with an AC-3/DTS file.")
+                else:
+                    shown = ("What U Hear is stereo in this card profile, so the encoder sends 2.0."
+                             if to_51 else
+                             "What U Hear is stereo here, so the encoder sends 2.0; 5.1 needs "
+                             "driver 0.12.1 and the card's 5.1 stream with the inputs on.")
                 self.why.setStyleSheet("")
             else:
                 self.why.setStyleSheet(f"color:{T.DANGER};")

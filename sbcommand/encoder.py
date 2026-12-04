@@ -10,6 +10,9 @@ the PC. Here the same loop runs in user space:
   -> the user's ffmpeg: AC-3 640 kbps or DTS (experimental), IEC 61937 framing
   -> aplay to the separate optical output (hw:AE9,4, driver 0.12.0) with the
      S/PDIF non-audio bit set, so the receiver decodes it.
+     On the ZxR the encoded stream goes to PCM 5 ("ZxR Optical Passthrough"),
+     which the driver marks non-audio per stream; What U Hear there is
+     stereo, so the ZxR encoder sends 2.0, not 5.1.
 
 It runs as the user service sbae9-sbc-encoder (install.sh installs it), so it
 keeps going with the app closed and comes back at login. The app never ships
@@ -42,9 +45,25 @@ RATE = 48000
 FX = "fx"
 MODES = (FX,) + tuple(ENCODERS)
 FX_NAME = "ae9-optical-fx"
+
+
+def optical_pcm_device():
+    """The PCM the encoder plays to: 4 on the AE-9 (PCM 4's IEC958 control
+    carries the non-audio bit), 5 on the ZxR (the driver marks that stream
+    non-audio itself)."""
+    return int(C.feature("encoder_pcm", C.OPTICAL_OUT_PCM))
+
+
+def driver_sets_nonaudio():
+    """The output PCM marks its own stream non-audio (the ZxR's PCM 5), so the
+    IEC958 control of PCM 4 must be left alone."""
+    return optical_pcm_device() == C.OPTICAL_PASSTHROUGH_PCM
+
+
 def optical_pcm():
-    """The separate optical output's ALSA device on the detected card ("hw:AE9,4")."""
-    return f"hw:{C.card_id()},{C.OPTICAL_OUT_PCM}"
+    """The separate optical output's ALSA device on the detected card
+    ("hw:AE9,4", or "hw:ZxR,5" for the ZxR passthrough PCM)."""
+    return f"hw:{C.card_id()},{optical_pcm_device()}"
 
 
 def _run(*args, timeout=5):
@@ -97,7 +116,13 @@ def missing(mode, nodes=None):
         if not shutil.which(tool):
             return f"Needs {tool}."
     nodes = nodes if nodes is not None else pipewire.Nodes()
-    if not (nodes.optical_out or C.has_playback_pcm(C.OPTICAL_OUT_PCM)):
+    if driver_sets_nonaudio():
+        # PCM 5 shares the optical DMA with PCM 4 and has no IEC958 control of
+        # its own: it must exist, and the ordinary optical sink is optional.
+        if not C.has_playback_pcm(optical_pcm_device()):
+            return C.for_card("Needs the ZxR Optical Passthrough PCM (driver 0.14.0 "
+                              "with ZxR support).")
+    elif not (nodes.optical_out or C.has_playback_pcm(C.OPTICAL_OUT_PCM)):
         return "Needs driver 0.12.0 or newer (optical as its own output)."
     if not nodes.what_u_hear:
         return "Needs the What U Hear input in PipeWire (Recording > Other Input)."
@@ -137,15 +162,19 @@ def set_mode(mode):
 def source(nodes):
     """(What U Hear node, channels) to encode from: the 6-channel source of the
     5.1 duplex profile, else the stereo one as 2.0 (never 6 ch from the stereo
-    source: its channels 3-6 are only the DSP's upmix). (None, 2) if neither."""
-    if nodes.what_u_hear_51:
+    source: its channels 3-6 are only the DSP's upmix). (None, 2) if neither.
+    The ZxR has no 6-channel What U Hear, so it always encodes 2.0."""
+    if C.feature("encoder_51", True) and nodes.what_u_hear_51:
         return nodes.what_u_hear_51, 6
     return nodes.what_u_hear, 2
 
 
 def surround_profile(nodes):
     """The card profile that gives 5.1 What U Hear, when the card is on another
-    one that could switch to it; else None."""
+    one that could switch to it; else None. Only the AE-9 has 6-channel What
+    U Hear; the ZxR's is stereo."""
+    if not C.feature("encoder_51", True):
+        return None
     cur = nodes.card_profile() or ""
     if nodes.what_u_hear_51 or cur == pipewire.SURROUND_DUPLEX:
         return None
@@ -237,7 +266,10 @@ def _mixer():
 
 
 def set_nonaudio(on):
-    """The S/PDIF non-audio bit on the optical output (AES0 bit 1)."""
+    """The S/PDIF non-audio bit on the optical output (AES0 bit 1). The ZxR's
+    PCM 5 sets it per stream, so its PCM 4 default is never changed."""
+    if driver_sets_nonaudio():
+        return True
     try:
         m = _mixer()
     except OSError:
@@ -291,7 +323,8 @@ def run():
     n = None
     for _ in range(30):                 # at login, PipeWire may still be starting
         n = pipewire.Nodes()
-        if n.what_u_hear and (n.optical_out or C.has_playback_pcm(C.OPTICAL_OUT_PCM)):
+        if n.what_u_hear and (n.optical_out or
+                              C.has_playback_pcm(optical_pcm_device())):
             break
         time.sleep(1)
     why = missing(mode, n)

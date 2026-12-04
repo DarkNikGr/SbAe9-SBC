@@ -60,6 +60,9 @@ OPTICAL_IEC958 = "IEC958 Playback Default"
 OPTICAL_MIRROR = "Optical Out Mirror Switch"
 IEC958_NONAUDIO = 0x02
 OPTICAL_OUT_PCM = 4
+# The ZxR's second optical playback PCM: the driver marks this stream non-audio
+# by itself, so passthrough/encoding never touches PCM 4's IEC958 control.
+OPTICAL_PASSTHROUGH_PCM = 5
 BIT_DEPTH = "PCM Bit Depth"
 CAP_BIT_DEPTH = "Capture Bit Depth"       # 24-bit / 32-bit recording (newer drivers), next open             # 24-bit / 32-bit (newer drivers), next stream open
 SPEAKER_CFG = "Speaker Config"         # 2.0 / 2.1
@@ -1149,8 +1152,10 @@ def optical_silent_direct(rate):
 
 
 def has_encoder():
-    """The card has the optical encoder (Dolby / DTS on the PC): the AE-9.
-    The AE-7 has PCM 4 from driver 0.14, but no encoder."""
+    """The card can send encoded AC-3 / DTS over optical (on the PC): the AE-9
+    (5.1 from its 6-channel What U Hear) and the ZxR (2.0: its What U Hear is
+    stereo; the kernel's PCM 5 sets the non-audio bit). The AE-7 has PCM 4 but
+    no encoder."""
     return bool(feature("encoder", True))
 
 

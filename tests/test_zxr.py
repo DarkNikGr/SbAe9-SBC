@@ -14,7 +14,7 @@ from unittest import mock
 
 import support as S
 from sbae9kit import ae9
-from sbcommand import card as C, ctl, pages, pipewire, profiles, window
+from sbcommand import card as C, ctl, encoder, pages, pipewire, profiles, window
 
 
 class ZxrCase(S.AppTestCase):
@@ -70,7 +70,9 @@ class DetectionTest(ZxrCase):
         self.assertTrue(C.feature("single_output"))
         self.assertTrue(C.single_output())
         self.assertTrue(C.feature("optical_out"))
-        self.assertFalse(C.has_encoder())
+        self.assertTrue(C.has_encoder())            # encoded on the PC to PCM 5
+        self.assertEqual(C.feature("encoder_pcm"), 5)
+        self.assertFalse(C.feature("encoder_51"))   # What U Hear is stereo
         self.assertFalse(C.has_native_dsd())
         self.assertFalse(C.has_head_unit())
         self.assertEqual(C.fixed_bits(), "24-bit")
@@ -397,11 +399,20 @@ class CtlTest(ZxrCase):
             self.ctl("output", "speakers")
         switch.assert_not_called()
 
-    def test_encoder_is_rejected(self):
-        for cmd in ("encoder", "optical"):
-            code, out = self.ctl(cmd, "off")
-            self.assertFalse(out["ok"])
-            self.assertIn("no optical encoder", out["error"])
+    def test_encoder_uses_the_passthrough_pcm(self):
+        """The ZxR encodes on the PC like the AE-9, but to PCM 5: the driver,
+        not the PCM 4 IEC958 control, marks that stream non-audio."""
+        self.assertEqual(encoder.optical_pcm(), "hw:ZxR,5")
+        self.assertTrue(encoder.driver_sets_nonaudio())
+        self.assertTrue(encoder.set_nonaudio(True))     # leaves PCM 4's flag alone
+        rec, enc, out = encoder.commands("ac3", "alsa_input.x.what_u_hear", 2)
+        self.assertIn("hw:ZxR,5", out)
+        self.assertIn("stereo", enc)                    # no 6-channel What U Hear
+        self.assertIn("ac3", enc)
+        self.assertIsNone(encoder.surround_profile(pipewire.Nodes()))
+        code, out = self.ctl("encoder", "off")
+        self.assertEqual(code, 0)
+        self.assertTrue(out["ok"])
 
 
 class UiTest(ZxrCase):
@@ -410,7 +421,7 @@ class UiTest(ZxrCase):
         self.assertEqual(w.windowTitle(), "Sound Blaster Command — ZxR")
         self.assertEqual(w.device_name.text(), "ZxR")
         offered = {e[0] for e in window.NAV if e and window.page_offered(e)}
-        self.assertNotIn("Encoder", offered)
+        self.assertIn("Encoder", offered)          # AC-3/DTS on the PC, 2.0
         self.assertNotIn("Scout Mode", offered)
         self.assertIn("Playback", offered)
         self.assertIn("Equalizer", offered)
