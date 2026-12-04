@@ -68,6 +68,14 @@ from sbae9kit import testing as kit_testing  # noqa: E402
 # real machine's): an HDMI card, a webcam and the AE-9, as on the dev box.
 SOUND_ROOT = os.path.join(_TMP, "sound")
 SOUND_CARDS = (kit_testing.HDMI_CARD, kit_testing.USB_CARD, kit_testing.AE9_CARD)
+CARD_LONGNAME = ["Creative Labs Sound Blaster AE-9 (fake)"]
+
+# The ZxR is registered by sbcommand/zxr.py, not in the vendored kit, so its
+# fake card lives here (same shape as kit_testing.AE9_CARD).
+ZXR_CARD = ("ZxR", "Sound Blaster ZxR", "Creative Labs Sound Blaster ZxR at 0xfbf04000 irq 46",
+            (0x1102, 0x0033), "snd-hda-codec-creative-ae9", ("0p", "0c", "1p", "2c", "4p", "5p"))
+ZXR_CARD_ALT = ("ZxR", "Sound Blaster ZxR", "Creative Labs Sound Blaster ZxR at 0xfbf04000 irq 46",
+                (0x1102, 0x0010), "snd-hda-codec-creative-ae9", ("0p", "0c", "1p", "2c", "4p", "5p"))
 
 
 def sound_cards(*cards):
@@ -236,7 +244,7 @@ def _qprocess_start(self, program, args=(), *rest):
 
 
 alsa.find_card = lambda *hints: 0
-alsa.card_longname = lambda idx: "Creative Labs Sound Blaster AE-9 (fake)"
+alsa.card_longname = lambda idx: CARD_LONGNAME[0]
 # The controls the fake card starts from: the AE-9's (the kit's fixture), or
 # another card's (use_controls(), e.g. the AE-7's): reset() goes back to the AE-9.
 MIXER_SPEC = [None]
@@ -337,6 +345,7 @@ def reset():
     MIXER_SPEC[0] = None
     C.select(None)
     sound_cards()
+    CARD_LONGNAME[0] = "Creative Labs Sound Blaster AE-9 (fake)"
     PARAMS.clear()
     CARD_MODELS.clear()
     # PCI devices and AE-7 park files (an AE-7 the driver doesn't run): under the fake root
