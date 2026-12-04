@@ -310,6 +310,70 @@ About 300 tests, done in under half a minute, no card needed. They run
 against a fake AE-9 and a fake PipeWire with settings in a temp folder, so
 nothing touches your card, your PipeWire or `~/.config`.
 
+### ZxR Direct Stereo: audible profile-switch test
+
+The ZxR plays the processed output (Speakers/Headphones) on ALSA PCM 0 and
+Direct Stereo on PCM 1, and the driver gates the PCM that is not selected.
+`Output Select` alone is therefore not enough: PipeWire must also move to the
+matching card profile, or Direct Stereo stays silent. This is a manual check
+of that hand-off, with the desktop audio stack running:
+
+```sh
+./tools/zxr_audible_test.py
+```
+
+No root is needed. The script finds the ZxR, saves `Output Select`, the active
+card profile and the sink volume/mute, then:
+
+1. switches the card profile to `output:direct-stereo+input:stereo-fallback`
+   and `Output Select` to **Direct Stereo**, prints the active profile and sink
+   name, and plays a 1.2 s 440 Hz tone through that sink with `pw-play`;
+2. switches back to the profile that was active before (or to
+   `output:stereo-fallback+input:stereo-fallback` if it started in Direct
+   Stereo), prints the active profile and sink name, and plays the same tone
+   again;
+3. restores the card profile, `Output Select`, and the sink volume/mute, even
+   if a step fails or you press Ctrl-C.
+
+The tone is 12 % full scale and the sink volume is capped at 20 % while it
+plays, so it is audible but never loud. `--dry-run` only checks detection and
+prints the plan; it changes nothing and plays nothing.
+
+**What you should hear**
+
+- **First tone — Direct Stereo:** one clean 440 Hz tone, in both ears, for
+  about one second. It should not be silent and should not crackle.
+- **Second tone — processed output:** the same 440 Hz note, in both ears, at
+  the same pitch. The level may be slightly different, but there must be
+  sound. If the first tone is silent while the second is audible, the card
+  profile did not follow `Output Select` (the bug this test exists for).
+- Each tone plays exactly once. A repeated tone, a click, or only one channel
+  is a failure.
+
+**What to check in the desktop mixer**
+
+- **pavucontrol → Configuration:** during the first tone the ZxR profile is
+  **RCA Direct Stereo + Microphone + What U Hear**; during the second it is
+  the previous profile, normally **Analog Stereo Duplex + What U Hear**.
+- **pavucontrol → Output Devices:** during the first tone the ZxR device is
+  **RCA Direct Stereo**; after the switch it is **Analog Stereo** (the exact
+  wording follows your locale). The script prints the same two values as:
+  - Direct Stereo: sink `alsa_output.pci-…direct-stereo`, description
+    **RCA Direct Stereo**, ALSA path `hw:ZxR,1`;
+  - processed: sink `alsa_output.pci-…stereo-fallback`, description
+    **Analog Stereo**, ALSA path `hw:ZxR,0`.
+- **wpctl:** `wpctl status` lists the same two sink names while they are
+  active. `wpctl inspect <sink-id> | grep -E 'node.description|api.alsa.path'`
+  shows **RCA Direct Stereo** / `hw:ZxR,1` versus **Analog Stereo** /
+  `hw:ZxR,0`.
+- **ALSA:** `grep -A1 '\[ZxR' /proc/asound/cards` confirms the card, and
+  `amixer -c ZxR sget 'Output Select'` shows **Direct Stereo** during the
+  first tone and the saved value after the script exits.
+
+`parec`/`pw-record` and `pactl list short sinks` are optional extra checks; the
+script's own printed profile and sink lines are enough to compare the two
+phases.
+
 ### Layout
 
 ```
