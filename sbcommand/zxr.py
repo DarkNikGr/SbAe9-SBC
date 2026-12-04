@@ -25,12 +25,12 @@ ZXR_DRIVER = "SB-ZxR"        # card->driver; the PCI driver module keeps the AE 
 # exist decide themselves: card.has() still hides anything missing.
 _FEATURES = {
     "head_unit": False,          # no external head unit
-    "optical_in": False,         # no optical input PCM
+    "optical_in": True,          # capture PCM 3 (DBpro TOSLINK)
     "direct_51": False,          # Direct Stereo is stereo only
     "dsd": False,                # no native DSD
     "hp_gain": "software",       # ACM 600 Ohm Gain (a boolean)
     "hp_gain_names": ("Low (0 dB)", "600 Ohm"),
-    "dsp_51_analog": False,      # stereo card
+    "dsp_51_analog": True,       # 5.1 analog on PCM 0
     "optical_out": True,         # always PCM 4, no switch
     "optical_out_max": 96000,    # the ZxR optical output tops out at 96 kHz
     "dac_filters": 0,
@@ -39,11 +39,11 @@ _FEATURES = {
     "encoder_pcm": 5,            # PCM 5 marks its own stream non-audio
     "encoder_51": False,         # What U Hear is 48 kHz stereo only
     "aux_in": False,
-    "line_in": False,
+    "line_in": True,            # capture PCM 6 (DBpro rear RCA)
     "input_select": False,
     "front_mic": False,
-    "speaker_setup": False,      # no bass redirect / levels / distances
-    "scout": False,              # no Scout Mode control
+    "speaker_setup": True,       # levels, distances, bass redirect, full-range
+    "scout": True,               # Scout Mode is implemented
     "output_select": True,       # one "Output Select": Headphones/Speakers/Direct Stereo
     "direct_select": True,       # Direct Mode is a value of that control
     "single_output": True,       # one PipeWire sink; PCM 0 plays every output

@@ -5,6 +5,15 @@ driver ([SbAe9-Drv](https://github.com/3xHelix/SbAe9-Drv)).
 
 ## Unreleased
 
+- ZxR: the real Speaker Setup and 5.1 Stream are exposed now that the driver
+  has levels, distances, bass redirect, full-range and a 5.1 profile. 5.1
+  opens six channels on PCM 0 and AudioMon reports 6 ch.
+- ZxR: Automatic rate no longer stays at 192 kHz after Direct Mode; outside
+  Direct it is capped to the DSP's 96 kHz, and leaving Direct moves a 5.1
+  sink back to stereo and restores 5.1 afterwards.
+- ZxR: 600 Ohm is a headphone-load relay, not a gain boost. The control now
+  selects Headphones itself and no longer needs Master at -36 dB; a click
+  and little level change are normal.
 - ZxR: the Encoder page now works. AC-3 (or experimental DTS) is encoded on
   the PC and played to the ZxR's PCM 5 passthrough, whose driver marks the
   stream non-audio itself (PCM 4's IEC958 control is left alone). The ZxR's

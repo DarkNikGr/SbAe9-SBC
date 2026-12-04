@@ -642,7 +642,7 @@ class PlaybackPage(Page):
         self.hp_gain.setMinimumWidth(150)
         self.hp_gain.setToolTip("Headphone gain: match it to your headphones' impedance")
         self.hp_gain.activated.connect(
-            lambda i: self.card.set(C.HP_GAIN, self.hp_gain.itemData(i)))
+            lambda i: self._set_hp_gain(self.hp_gain.itemData(i)))
         g.addWidget(self.hp_gain, 0, 4)
         self.hp_gain.setVisible(False)
         # auto switch on the head unit's 3.5 mm headphone jack (newer drivers)
@@ -1161,6 +1161,19 @@ class PlaybackPage(Page):
                     self.filter.addItem(names.get(it, it), k)
             self.filter.setCurrentIndex(self.card.get(C.DAC_FILTER, 0) or 0)
 
+    def _set_hp_gain(self, value):
+        """Pick the headphone gain. The ZxR's 600 Ohm switch only takes while
+        Headphones is selected and Master is at -36 dB or lower, so prepare
+        both first instead of letting the write fail."""
+        if value and C.hp_gain_boolean(self.card):
+            # GPIO pin 1 is a relay for a 600 ohm headphone load, not a
+            # volume boost (upstream patch_ca0132.c). It only needs the
+            # headphone output selected.
+            if C.output_state(self.card) != "headphones":
+                C.set_output(self.card, "headphones")
+        self.card.set(C.HP_GAIN, value)
+        self.refresh()
+
     def _refresh_hp_gain(self):
         has = self.card.has(C.HP_GAIN)
         self.hp_gain.setVisible(has)
@@ -1168,8 +1181,8 @@ class PlaybackPage(Page):
             return
         choices = C.hp_gain_choices(self.card)
         if C.hp_gain_boolean(self.card):
-            self.hp_gain.setToolTip("600 Ohm ACM gain (on/off). The card only takes it while "
-                                   "Output is Headphones and Master is at -36 dB or lower.")
+            self.hp_gain.setToolTip("600 Ohm ACM relay (headphone load). Only while Output is "
+                                   "Headphones; it changes the load, not the volume.")
         else:
             self.hp_gain.setToolTip("Headphone gain: match it to your headphones' impedance")
         labels = [text for _value, text in choices]

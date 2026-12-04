@@ -121,9 +121,18 @@ def apply_rate(settings, card, nodes, direct=None):
     """Write the saved rate pick, capped to what the card plays (nothing
     for automatic, unless PipeWire still forces a rate)."""
     mode = settings["rate_mode"] or 0
-    if not mode and not pipewire.current_force_rate():
-        return
-    eff = pipewire.effective_rate(mode, rate_set(card, nodes, direct))
+    if not mode:
+        cap = max(rate_set(card, nodes, direct))
+        now = pipewire.current_force_rate()
+        live = pipewire.card_stream()
+        live_rate = live[0] if live else 0
+        if not now and not live_rate:
+            return
+        # Leaving Direct Mode must not keep 192 kHz on the DSP (96 max);
+        # otherwise Automatic clears the forced rate.
+        eff = cap if (cap and max(now, live_rate) > cap and not direct) else 0
+    else:
+        eff = pipewire.effective_rate(mode, rate_set(card, nodes, direct))
     pipewire.set_rate_mode(eff, pipewire.allowed_now(),
                            settings["quantum"] or 0)
 
@@ -221,7 +230,15 @@ def change(card, settings, cmd, arg, extra=()):
             return False, C.for_card(f"rate: the AE-9 doesn't play {n} Hz")
         settings["rate_mode"] = n
         nodes = pipewire.Nodes()
-        eff = pipewire.effective_rate(n, rate_set(card, nodes)) if n else 0
+        if not n:
+            cap = max(rate_set(card, nodes))
+            now = pipewire.current_force_rate()
+            live = pipewire.card_stream()
+            live_rate = live[0] if live else 0
+            eff = cap if (cap and max(now, live_rate) > cap
+                          and not C.direct_on(card)) else 0
+        else:
+            eff = pipewire.effective_rate(n, rate_set(card, nodes))
         pipewire.set_rate_mode(eff, pipewire.allowed_now(),
                                settings["quantum"] or 0)
         return True, ""

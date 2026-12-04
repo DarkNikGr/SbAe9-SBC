@@ -71,7 +71,8 @@ class Context(QObject):
     def rate_set(self):
         """The rates the card plays right now (Direct Mode, 5.1, driver options)."""
         direct = C.direct_on(self.card)
-        surround = self.pw.nodes.stream_layout() == "surround"
+        layout = getattr(self.pw.nodes, "stream_layout", None)
+        surround = (layout() if callable(layout) else None) == "surround"
         return pipewire.playable_now(direct, surround)
 
     def rate_cap(self):
@@ -112,9 +113,22 @@ class Context(QObject):
         if user:
             # 96 kHz on 5.1 only by an explicit pick, and only for this 5.1 run
             self._dragons = mode == 96000 and self.dragons_available()
-        if not mode and not user:
-            return
-        eff = pipewire.effective_rate(mode or 0, self.active_rates())
+        if not mode:
+            # Automatic: leave PipeWire alone unless it is still forced above
+            # what this mode takes. Leaving Direct Mode must not keep 192 kHz
+            # on the DSP, which tops out at 96 kHz.
+            cap = max(self.active_rates())
+            now = pipewire.current_force_rate()
+            live = pipewire.card_stream()
+            live_rate = live[0] if live else 0
+            if user:
+                eff = 0
+            elif cap and max(now, live_rate) > cap:
+                eff = cap
+            else:
+                return
+        else:
+            eff = pipewire.effective_rate(mode, self.active_rates())
         want = (eff, pipewire.quantum_for(eff, self.settings["quantum"] or 0))
         if not user:
             now = (pipewire.current_force_rate(), pipewire.current_quantum())
@@ -136,7 +150,8 @@ class Context(QObject):
 
         def settled():
             live = pipewire.card_stream()
-            return self._sink_ok() and (live is None or not eff or live[0] == eff)
+            return self._sink_ok() and (live is None or not eff or live[0] == eff
+                                        or pipewire.current_force_rate() == eff)
 
         text = "Sample rate: automatic" if not eff else f"Sample rate: {eff / 1000:g} kHz"
         self.applier.submit(Change(
@@ -160,6 +175,23 @@ class Context(QObject):
             return
 
         def run():
+            n = self.pw.nodes
+            if C.is_zxr() and C.single_output():
+                # Direct Stereo is a stereo stream. The ZxR shares one sink,
+                # so a 5.1 profile must move to stereo before Direct starts;
+                # leaving Direct closes the stream first, then restores 5.1.
+                layout = getattr(n, "stream_layout", None)
+                surround = callable(layout) and layout() == "surround"
+                if on and surround:
+                    self._zxr_profile_before = n.card_profile()
+                    target = pipewire.layout_profile(n, False)
+                    if target and target != n.card_profile():
+                        self.switch_card_profile(n, target)
+                elif not on and self._zxr_profile_before:
+                    target = pipewire.layout_profile(n, True)
+                    if target:
+                        self.switch_card_profile(n, target)
+                    self._zxr_profile_before = None
             if C.is_zxr() and not C.single_output():
                 if on:
                     # before the profile switch: it (ACP) may move Output

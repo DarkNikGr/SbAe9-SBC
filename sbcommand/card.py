@@ -121,6 +121,7 @@ ZXR_VC_MORPH = "Voice Morphing Preset Capture Enum"
 CONTROL_ALIASES = {
     "zxr": {
         OUTPUT: ZXR_OUTPUT,
+        MASTER: "Master",
         HP_GAIN: ZXR_HP_GAIN,
         VC: ZXR_VC,
         VC_MORPH: ZXR_VC_MORPH,

@@ -70,6 +70,11 @@ class DetectionTest(ZxrCase):
         self.assertTrue(C.feature("single_output"))
         self.assertTrue(C.single_output())
         self.assertTrue(C.feature("optical_out"))
+        self.assertTrue(C.feature("optical_in"))
+        self.assertTrue(C.feature("line_in"))
+        self.assertTrue(C.feature("speaker_setup"))
+        self.assertTrue(C.feature("scout"))
+        self.assertTrue(C.feature("dsp_51_analog"))
         self.assertTrue(C.has_encoder())            # encoded on the PC to PCM 5
         self.assertEqual(C.feature("encoder_pcm"), 5)
         self.assertFalse(C.feature("encoder_51"))   # What U Hear is stereo
@@ -422,7 +427,7 @@ class UiTest(ZxrCase):
         self.assertEqual(w.device_name.text(), "ZxR")
         offered = {e[0] for e in window.NAV if e and window.page_offered(e)}
         self.assertIn("Encoder", offered)          # AC-3/DTS on the PC, 2.0
-        self.assertNotIn("Scout Mode", offered)
+        self.assertIn("Scout Mode", offered)
         self.assertIn("Playback", offered)
         self.assertIn("Equalizer", offered)
         self.assertFalse(w.direct_switch.isHidden())
@@ -430,7 +435,7 @@ class UiTest(ZxrCase):
 
     def test_playback_tabs_and_controls(self):
         pg = self.page(pages.PlaybackPage)
-        self.assertTrue(pg.tab_bar.buttons[1].isHidden())    # Speaker Setup
+        self.assertFalse(pg.tab_bar.buttons[1].isHidden())   # Speaker Setup
         self.assertTrue(pg.filters_box.isHidden())           # DAC filters
         self.assertTrue(pg.spk_cfg.isHidden())               # Speaker Config
         self.assertTrue(pg.optical.isHidden())               # always-on optical
@@ -440,6 +445,16 @@ class UiTest(ZxrCase):
         self.assertFalse(pg.direct.isHidden())
         self.assertEqual([pg.hp_gain.itemText(i) for i in range(pg.hp_gain.count())],
                          ["Low (0 dB)", "600 Ohm (ACM)"])
+
+    def test_600_ohm_switches_to_headphones_without_lowering_master(self):
+        pg = self.page(pages.PlaybackPage)
+        card = pg.ctx.card
+        C.set_output(card, "speakers")
+        card.set(C.MASTER, 76)
+        pg._set_hp_gain(1)
+        self.assertEqual(C.output_state(card), "headphones")
+        self.assertTrue(card.get(C.HP_GAIN))
+        self.assertEqual(card.get(C.MASTER), 76)   # a relay, not a gain boost
 
     def test_direct_switch_writes_the_control_and_keeps_two_outputs(self):
         pg = self.page(pages.PlaybackPage)
@@ -512,7 +527,7 @@ class UiTest(ZxrCase):
         pg = self.page(pages.SettingsPage)
         self.assertTrue(pg.dsd_box.isHidden())
         self.assertTrue(pg.phantom_box.isHidden())
-        self.assertNotIn("5.1 rates", pg.info.text())
+        self.assertIn("5.1 rates", pg.info.text())
         self.assertNotIn("Driver options", pg.info.text())   # the AE-9's module options
         self.assertIn("24", pg.info.text())
 
