@@ -155,16 +155,18 @@ class Context(QObject):
         return sink is None or sink.get("state") in ("running", "idle", "suspended")
 
     def set_direct(self, on):
-        if bool(self.card.get(C.DIRECT)) == on and not self.applier.busy:
+        if C.direct_on(self.card) == on and not self.applier.busy:
             return
         self.applier.submit(Change(
             "direct", "Direct Mode on" if on else "Direct Mode off",
-            lambda: self.card.set(C.DIRECT, on), card_pace(5000),
-            lambda: bool(self.card.get(C.DIRECT)) == on and self._sink_ok(),
-            lambda: bool(self.card.get(C.DIRECT)) != on))
+            lambda: C.set_direct(self.card, on), card_pace(5000),
+            lambda: C.direct_on(self.card) == on and self._sink_ok(),
+            lambda: C.direct_on(self.card) != on))
 
     def set_speaker_cfg(self, k):
         items = self.card.items(C.SPEAKER_CFG)
+        if not items:
+            return
         name = items[k] if 0 <= k < len(items) else str(k)
         self.applier.submit(Change(
             "speakers", f"Speakers: {name}", lambda: self.card.set(C.SPEAKER_CFG, k), card_pace(4000),
@@ -283,7 +285,7 @@ class Context(QObject):
         self.apply_rate(startup=True)
 
     def _on_card_rate(self, name=None):
-        if name in (None, True, False, C.DIRECT):
+        if name in (None, True, False, C.DIRECT, C.OUTPUT, C.control_name(C.OUTPUT)):
             self.apply_rate()
 
     def _on_pw_rate(self, *_):
@@ -337,7 +339,7 @@ NAV = [
     None,
     ("Playback", "playback", pages.PlaybackPage),
     ("Recording", "recording", pages.RecordingPage),
-    ("Scout Mode", "scout", pages.ScoutPage),
+    ("Scout Mode", "scout", pages.ScoutPage, "scout"),
     ("Encoder", "encoder", pages.EncoderPage, "encoder"),
     ("Mixer", "mixer", pages.MixerPage),
 ]
@@ -375,7 +377,7 @@ class PillSwitch(QWidget):
         card.changed.connect(self._on_change)
 
     def _on_change(self, name):
-        if name == self.control:
+        if name in (self.control, C.control_name(self.control)):
             self.update()
 
     def right(self):
@@ -408,27 +410,33 @@ def output_tip():
 
 
 class OutputSwitch(PillSwitch):
-    """Headphones / speakers (Head Unit Output)."""
+    """Headphones / speakers (Head Unit Output, or the ZxR's Output Select)."""
 
     def __init__(self, card, parent=None):
         super().__init__(card, C.OUTPUT, "headphones", "speaker", output_tip(), parent)
 
     def right(self):
-        return self.card.get(C.OUTPUT) != 1
+        return C.output_state(self.card) == "speakers"
 
     def toggle(self):
-        self.card.set(C.OUTPUT, 0 if self.card.get(C.OUTPUT) == 1 else 1)
+        current = C.output_state(self.card)
+        C.set_output(self.card, "speakers" if current == "headphones" else "headphones")
 
 
 class DirectSwitch(PillSwitch):
     """Direct Mode / DSP, through the app's Direct Mode change (as the
-    Playback page's switch)."""
+    Playback page's switch). On the ZxR it watches Output Select too."""
 
     def __init__(self, ctx, parent=None):
+        up = 192 if C.is_zxr() else 384
         super().__init__(ctx.card, C.DIRECT, "direct", "chip",
                          "Switch between the DSP (SBX, EQ, speaker setup) and Direct Mode "
-                         "(straight to the DAC, up to 384 kHz)", parent)
+                         f"(straight to the DAC, up to {up} kHz)", parent)
         self.ctx = ctx
+
+    def _on_change(self, name):
+        if name in (C.DIRECT, C.OUTPUT, C.control_name(C.OUTPUT)):
+            self.update()
 
     def right(self):
         # Direct on the left, DSP on the right: the order you switch things
@@ -795,6 +803,7 @@ class MainWindow(QMainWindow):
         vsep.setStyleSheet(f"background:{T.TEXT};")
         bl.addWidget(vsep)
         self.vol = VolumeRow(width=190, show_value=False)
+        self.vol.btn.setVisible(bool(C.feature("master_switch", True)))
         self.vol.setToolTip(C.volume_tip())
         self.vol.valueChanged.connect(Throttle(
             lambda val: self.card.set(C.MASTER, C.master_pct_to_raw(val, self.card.master_max())), 30))
@@ -977,7 +986,7 @@ class MainWindow(QMainWindow):
             self.profile_lbl.setText("No device")
             return
         direct = C.direct_on(self.card)
-        self.direct_switch.setVisible(not C.no_direct(self.card))
+        self.direct_switch.setVisible(C.has_direct(self.card))
         sbx = self.card.get(C.SBX, False)
         if direct:
             self.dot.set_color(T.DOT_IDLE)

@@ -64,6 +64,9 @@ class Card:
             for old in C.ALIASES.get(name, ()):
                 if self.mixer.has(old):
                     return old
+            alias = C.control_name(name)
+            if alias != name and self.mixer.has(alias):
+                return alias
         return name
 
     def has(self, name):
@@ -149,10 +152,10 @@ def status(card, settings):
     depths = card.items(C.BIT_DEPTH)
     out.update({
         "direct": direct,
-        "has_direct": not C.no_direct(card),
+        "has_direct": C.has_direct(card),
         "sbx": bool(card.get(C.SBX, False)),
         "sbx_enabled": not direct and not card.inactive(C.SBX),
-        "output": "headphones" if card.get(C.OUTPUT) == 1 else "speakers",
+        "output": C.output_state(card),
         "rate_pick": settings["rate_mode"] or 0,
         "rate_forced": num("clock.force-rate"),
         "rates": offered,
@@ -170,7 +173,8 @@ def status(card, settings):
         # for the panel icon: playing (yellow) / recording (red). The optical
         # service's own streams (effects loop, encoder: What U Hear in, optical
         # out) run on their own, so they don't count.
-        "playing": bool(live) or (own_streams_free and _pcm_open("pcm4p")),
+        "playing": bool(live) or _pcm_open(C.playback_pcm(card))
+                   or (own_streams_free and _pcm_open("pcm4p")),
         "recording": any(_pcm_open(p) for p in ("pcm0c", "pcm1c", "pcm3c"))
                      or (own_streams_free and _pcm_open("pcm2c")),
         "phantom": None,
@@ -190,10 +194,10 @@ def change(card, settings, cmd, arg, extra=()):
     except (TypeError, ValueError):
         return False, f"{cmd}: expected a number, got {arg!r}"
     if cmd == "direct":
-        if C.no_direct(card):
+        if not C.has_direct(card):
             return False, C.for_card("The AE-9 has no Direct Mode Switch on this driver (DSP mode only).")
         on = bool(n)
-        err = card.write(C.DIRECT, on)
+        err = C.set_direct(card, on)
         if not err:
             apply_rate(settings, card, pipewire.Nodes(), direct=on)
     elif cmd == "sbx":
@@ -202,11 +206,14 @@ def change(card, settings, cmd, arg, extra=()):
             return False, "SBX works with Direct Mode off: switch to DSP first."
         err = card.write(C.SBX, bool(n))
     elif cmd == "output":
-        if arg not in ("speakers", "headphones"):
+        if arg == "direct" and not C.feature("direct_select", False):
             return False, "output: speakers or headphones"
-        err = card.write(C.OUTPUT, 1 if arg == "headphones" else 0)
+        if arg not in ("speakers", "headphones", "direct"):
+            return False, "output: speakers, headphones or direct"
+        err = C.set_output(card, arg)
     elif cmd == "rate":
-        if n and n not in pipewire.ALL_RATES:
+        rates = pipewire.offered_rates()
+        if n and n not in rates:
             return False, C.for_card(f"rate: the AE-9 doesn't play {n} Hz")
         settings["rate_mode"] = n
         nodes = pipewire.Nodes()
@@ -216,6 +223,9 @@ def change(card, settings, cmd, arg, extra=()):
         return True, ""
     elif cmd == "depth":
         items = card.items(C.BIT_DEPTH)
+        if not items:
+            return False, (f"depth: fixed at {C.fixed_bits()} on this card "
+                           "(the driver has no PCM Bit Depth control)")
         if not 0 <= n < len(items):
             return False, "depth: this driver sets the bit depth with its pcm_bits option"
         err = card.write(C.BIT_DEPTH, n)
@@ -257,7 +267,7 @@ def toggled_arg(card, cmd):
         return "0" if C.direct_on(card) else "1"
     if cmd == "sbx":
         return "0" if card.get(C.SBX, False) else "1"
-    return "speakers" if card.get(C.OUTPUT) == 1 else "headphones"
+    return "speakers" if C.output_state(card) == "headphones" else "headphones"
 
 
 def state_text(card, cmd):
@@ -267,7 +277,8 @@ def state_text(card, cmd):
     if cmd == "sbx":
         return "SBX on" if card.get(C.SBX, False) else "SBX off"
     if cmd == "output":
-        return "Headphones" if card.get(C.OUTPUT) == 1 else "Speakers"
+        return {"speakers": "Speakers", "headphones": "Headphones",
+                "direct": "Direct Stereo"}.get(C.output_state(card), "Speakers")
     return "Done"
 
 
@@ -299,6 +310,10 @@ def main(argv):
             print(json.dumps(status(card, settings)))
             return 0
         if argv[0] in ("encoder", "encoder-run", "encoder-cleanup", "optical"):
+            if C.is_zxr():
+                print(json.dumps({"ok": False,
+                                  "error": C.for_card("This card has no optical encoder.")}))
+                return 1
             card.close()          # the encoder opens the mixer itself
             from . import encoder
             if argv[0] == "encoder-run":

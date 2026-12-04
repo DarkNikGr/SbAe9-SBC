@@ -421,7 +421,7 @@ class EqPage(Page):
         self.user_name = None
 
     def _set_band(self, idx, db):
-        self.card.set(C.EQ_CONTROLS[idx], int(db) + 12)
+        self.card.set(C.EQ_CONTROLS[idx], C.eq_db_to_raw(db))
         if not self.card.get(C.EQ_ON):
             self.card.set(C.EQ_ON, True)
 
@@ -443,7 +443,7 @@ class EqPage(Page):
         name, ok = QInputDialog.getText(self, "Save EQ preset", "Preset name:", text="My EQ")
         name = name.strip()
         if ok and name:
-            if name in profiles.HW_EQ_PRESETS:
+            if name in profiles.hw_eq_presets():
                 QMessageBox.warning(self, "Save EQ preset", "That name belongs to a built-in preset.")
                 return
             presets = dict(self.ctx.settings["eq_presets"])
@@ -456,7 +456,7 @@ class EqPage(Page):
             return
         new, ok = QInputDialog.getText(self, "Rename EQ preset", "Preset name:", text=self.user_name)
         new = new.strip()
-        if ok and new and new not in profiles.HW_EQ_PRESETS:
+        if ok and new and new not in profiles.hw_eq_presets():
             presets = dict(self.ctx.settings["eq_presets"])
             presets[new] = presets.pop(self.user_name)
             self.ctx.settings["eq_presets"] = presets
@@ -476,10 +476,11 @@ class EqPage(Page):
         vals = self.card.eq_db()
         hw = self.card.get_item(C.EQ_PRESET)
         users = self.ctx.settings["eq_presets"]
+        hw_presets = profiles.hw_eq_presets()
         current = None
-        if hw in profiles.HW_EQ_PRESETS and profiles.eq_equal(profiles.HW_EQ_PRESETS[hw], vals):
+        if hw in hw_presets and profiles.eq_equal(hw_presets[hw], vals):
             current = ("hw", hw)
-            vals = profiles.HW_EQ_PRESETS[hw]  # show the 0.1 dB curve
+            vals = hw_presets[hw]  # show the 0.1 dB curve
         else:
             for n, v in users.items():
                 if profiles.eq_equal(v, vals):
@@ -548,6 +549,13 @@ class PlaybackPage(Page):
         self.lay, setup, digital = self.add_tabs(["Speakers/Headphones", "Speaker Setup", "Digital"])
         self.setup = SpeakerSetup(ctx)
         setup.addWidget(self.setup)
+        # The ZxR has no speaker setup controls: no tab, not a "needs a newer
+        # driver" page. (The AE-9/AE-7 keep it.)
+        if not C.feature("speaker_setup", True):
+            self.tab_bar.buttons[1].setVisible(False)
+            self.tab_stack.widget(1).setVisible(False)
+            if self.tab_stack.currentIndex() == 1:
+                self.show_tab(0, save=False)
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(30)
@@ -576,7 +584,7 @@ class PlaybackPage(Page):
         # silent headphones are easy to mistake for a broken install
         self.hp_hint = Banner("Headphones are plugged into the head unit, but the card plays "
                               "on Speakers.", "Use Headphones")
-        self.hp_hint.button.clicked.connect(lambda: self.card.set(C.OUTPUT, 1))
+        self.hp_hint.button.clicked.connect(lambda: C.set_output(self.card, "headphones"))
         later = QPushButton("Not now")
         later.setCursor(Qt.PointingHandCursor)
         later.clicked.connect(self._hp_hint_later)
@@ -587,9 +595,13 @@ class PlaybackPage(Page):
         self.group = QButtonGroup(self)
         self.r_spk = QRadioButton()
         self.r_hp = QRadioButton()
+        self.r_direct = QRadioButton()
         self.group.addButton(self.r_spk, 0)
         self.group.addButton(self.r_hp, 1)
-        self.group.idClicked.connect(lambda i: self.card.set(C.OUTPUT, i))
+        self.group.addButton(self.r_direct, 2)
+        self._output_states = {0: "speakers", 1: "headphones", 2: "direct"}
+        self.group.idClicked.connect(
+            lambda i: C.set_output(self.card, self._output_states.get(i, "speakers")))
 
         def out_row(radio, icon_name, title):
             w = QWidget()
@@ -630,7 +642,8 @@ class PlaybackPage(Page):
         self.hp_gain = QComboBox()
         self.hp_gain.setMinimumWidth(150)
         self.hp_gain.setToolTip("Headphone gain: match it to your headphones' impedance")
-        self.hp_gain.activated.connect(lambda i: self.card.set(C.HP_GAIN, i))
+        self.hp_gain.activated.connect(
+            lambda i: self.card.set(C.HP_GAIN, self.hp_gain.itemData(i)))
         g.addWidget(self.hp_gain, 0, 4)
         self.hp_gain.setVisible(False)
         # auto switch on the head unit's 3.5 mm headphone jack (newer drivers)
@@ -699,6 +712,12 @@ class PlaybackPage(Page):
         self.hp_sub.setText(hp_where())
         self.hp_sub.setToolTip(headphones_tip())
         left.addWidget(w)
+        # The ZxR: Direct Stereo is a third Output Select value, not a switch.
+        dw, dg, self.direct_sub = out_row(self.r_direct, "direct", "Direct Stereo")
+        self.direct_sub.setText("DSP bypassed; the stream's own rate")
+        self.direct_row = dw
+        left.addWidget(dw)
+        self.direct_row.setVisible(bool(C.feature("direct_select", False)))
 
         left.addSpacing(6)
         dm = QHBoxLayout()
@@ -726,14 +745,16 @@ class PlaybackPage(Page):
         oh.addWidget(info_button(optical_tip))
         oh.addStretch()
         ob.addLayout(oh)
-        orow = QHBoxLayout()
+        self.optical_switch_row = QWidget()
+        orow = QHBoxLayout(self.optical_switch_row)
+        orow.setContentsMargins(0, 0, 0, 0)
         self.optical = ToggleSwitch()
         self.optical.toggled.connect(lambda on: self.card.set(C.OPTICAL_OUT, on))
         self.optical_lbl = label("", "bigValue")
         orow.addWidget(self.optical)
         orow.addWidget(self.optical_lbl)
         orow.addStretch()
-        ob.addLayout(orow)
+        ob.addWidget(self.optical_switch_row)
         self.optical_note = label("", "hint", wrap=True)
         ob.addWidget(self.optical_note)
         self.optical_untested = label("", "hint", wrap=True)
@@ -826,14 +847,19 @@ class PlaybackPage(Page):
 
         # Filters / quality
         fl = QVBoxLayout()
+        self.filters_box = QWidget()
+        fb = QVBoxLayout(self.filters_box)
+        fb.setContentsMargins(0, 0, 0, 0)
+        fb.setSpacing(6)
         fh = QHBoxLayout()
         fh.addWidget(label("Filters", "sectionTitle"))
         fh.addStretch()
         fh.addWidget(info_button(dac_filter_tip, "About the DAC filter"))
-        fl.addLayout(fh)
+        fb.addLayout(fh)
         self.filter = QComboBox()
         self.filter.activated.connect(lambda i: self.card.set(C.DAC_FILTER, self.filter.itemData(i)))
-        fl.addWidget(self.filter)
+        fb.addWidget(self.filter)
+        fl.addWidget(self.filters_box)
         ql = QVBoxLayout()
         qh = QHBoxLayout()
         qh.addWidget(label("Audio Quality", "sectionTitle"))
@@ -1049,7 +1075,7 @@ class PlaybackPage(Page):
                 self._stream_pending = None
             else:
                 layout = "surround" if want else "stereo"
-        self.stream.setVisible(n.can_switch_layout())
+        self.stream.setVisible(n.can_switch_layout() and C.feature("speaker_setup", True))
         self.stream.setEnabled(layout is not None)
         self.stream.setCurrentIndex(1 if layout == "surround" else 0)
         self.stream.setToolTip(STREAM_TIP if layout or not n.card_profile() else
@@ -1057,8 +1083,11 @@ class PlaybackPage(Page):
 
         if not self.card.present:
             return
-        out = self.card.get(C.OUTPUT, 0)
-        (self.r_hp if out == 1 else self.r_spk).setChecked(True)
+        state = C.output_state(self.card)
+        out = 1 if state == "headphones" else 0
+        (self.r_hp if state == "headphones" else
+         self.r_direct if state == "direct" else self.r_spk).setChecked(True)
+        self.direct_row.setVisible(bool(C.feature("direct_select", False)))
         plugged = self.card.has(C.HU_PHONES) and bool(self.card.get(C.HU_PHONES))
         self._refresh_hp_gain()
         card_jack = not self.card.has(C.HU_PHONES) and self.card.has(C.CARD_PHONES)
@@ -1086,14 +1115,17 @@ class PlaybackPage(Page):
             self.hp_auto.setCheckedSilently(bool(self.card.get(C.HU_AUTO)))
         self._refresh_hp_profile(out)
         self._refresh_virt(out)
-        cfg = self.card.get_item(C.SPEAKER_CFG) or "2.1"
-        if self.spk_cfg.count() != len(self.card.items(C.SPEAKER_CFG)):
+        has_cfg = self.card.has(C.SPEAKER_CFG)
+        self.spk_cfg.setVisible(has_cfg)
+        cfg = self.card.get_item(C.SPEAKER_CFG) or ("2.1" if has_cfg else "2.0")
+        if has_cfg and self.spk_cfg.count() != len(self.card.items(C.SPEAKER_CFG)):
             self.spk_cfg.clear()
             for k, it in enumerate(self.card.items(C.SPEAKER_CFG)):
                 self.spk_cfg.addItem(f"{it} Speakers", k)
-        self.spk_cfg.setCurrentIndex(self.card.get(C.SPEAKER_CFG, 0) or 0)
+        if has_cfg:
+            self.spk_cfg.setCurrentIndex(self.card.get(C.SPEAKER_CFG, 0) or 0)
         direct = C.direct_on(self.card)
-        self.spk_cfg.setEnabled(not direct)
+        self.spk_cfg.setEnabled(has_cfg and not direct)
         # In Direct Mode the DSP (and Speaker Config) is bypassed: the stream's
         # channels go straight to the outputs.
         shown = ("5.1" if layout == "surround" else "2.0") if direct else cfg
@@ -1116,27 +1148,38 @@ class PlaybackPage(Page):
             self.direct_lbl.setText("Off — DSP only (this card has no Direct Mode Switch yet)")
         self._refresh_optical(layout)
         self.setup.refresh()
-        # The driver uses the Creative app's names (0.11.0; 0.10.x and
-        # older: Default/Fast/Slow); only the default needs a note.
+        has_filter = self.card.has(C.DAC_FILTER)
+        self.filters_box.setVisible(has_filter)
         names = {"Apodizing Fast Roll Off": "Apodizing Fast Roll Off (Windows default)",
                  "Default": "Default (Windows startup filter)", "Fast": "Fast Roll Off",
                  "Slow": "Slow Roll Off"}
-        if self.filter.count() != len(self.card.items(C.DAC_FILTER)):
-            self.filter.clear()
-            for k, it in enumerate(self.card.items(C.DAC_FILTER)):
-                self.filter.addItem(names.get(it, it), k)
-        self.filter.setCurrentIndex(self.card.get(C.DAC_FILTER, 0) or 0)
+        if has_filter:
+            if self.filter.count() != len(self.card.items(C.DAC_FILTER)):
+                self.filter.clear()
+                for k, it in enumerate(self.card.items(C.DAC_FILTER)):
+                    self.filter.addItem(names.get(it, it), k)
+            self.filter.setCurrentIndex(self.card.get(C.DAC_FILTER, 0) or 0)
 
     def _refresh_hp_gain(self):
         has = self.card.has(C.HP_GAIN)
         self.hp_gain.setVisible(has)
         if not has:
             return
-        labels = C.hp_gain_labels(self.card.items(C.HP_GAIN))
+        choices = C.hp_gain_choices(self.card)
+        if C.hp_gain_boolean(self.card):
+            self.hp_gain.setToolTip("600 Ohm ACM gain (on/off). The card only takes it while "
+                                   "Output is Headphones and Master is at -36 dB or lower.")
+        else:
+            self.hp_gain.setToolTip("Headphone gain: match it to your headphones' impedance")
+        labels = [text for _value, text in choices]
         if [self.hp_gain.itemText(k) for k in range(self.hp_gain.count())] != labels:
             self.hp_gain.clear()
-            self.hp_gain.addItems(labels)
-        self.hp_gain.setCurrentIndex(self.card.get(C.HP_GAIN, 0) or 0)
+            for value, text in choices:
+                self.hp_gain.addItem(text, value)
+        value = self.card.get(C.HP_GAIN, 0) or 0
+        if C.hp_gain_boolean(self.card):
+            value = 1 if value else 0
+        self.hp_gain.setCurrentIndex(max(0, self.hp_gain.findData(value)))
 
     def _hp_hint_later(self):
         self._hp_hint_off = True
@@ -1451,10 +1494,13 @@ class PlaybackPage(Page):
             self.direct.setCheckedSilently(True)
 
     def _refresh_optical(self, layout):
-        has = self.card.has(C.OPTICAL_OUT)
+        switch = self.card.has(C.OPTICAL_OUT)
+        has = switch or bool(C.feature("optical_out", False))
         self.optical_box.setVisible(has)
         self.optical_missing.setVisible(not has)
-        untested = has and C.untested(C.OPTICAL_OUT)
+        self.optical_switch_row.setVisible(has)
+        self.optical.setVisible(switch)
+        untested = switch and C.untested(C.OPTICAL_OUT)
         self.optical_untested.setVisible(untested)
         if untested:
             self.optical_untested.setText(C.for_card(
@@ -1489,7 +1535,7 @@ class PlaybackPage(Page):
                 f"Speakers/Headphones tab: stereo, 24-bit, 48–{optical_top_khz()} kHz reaches the card's Optical out "
                 "bit for bit. It's taken before the DSP, so SBX and the EQ aren't on it, and the "
                 "volume knob doesn't change it: set the level on your receiver.")
-        on = bool(self.card.get(C.OPTICAL_OUT))
+        on = bool(self.card.get(C.OPTICAL_OUT)) if switch else True
         self.optical.setCheckedSilently(on)
         held = self._direct_silence() if on else None
         if held:
@@ -2173,7 +2219,8 @@ class SpeakerSetup(QWidget):
         return f"{cm * C.CM_DELAY_MS:.2f} ms" if cm else ""
 
     def available(self):
-        return self.card.present and self.card.has(C.BASS_REDIRECT)
+        return (self.card.present and C.feature("speaker_setup", True)
+                and self.card.has(C.BASS_REDIRECT))
 
     def _pick_type(self, i):
         hz = self.spk_type.itemData(i)
@@ -2328,6 +2375,7 @@ class VoiceClarity(QWidget):
             g.addWidget(t, r, 1)
             self.fx[name] = (sw, t)
         g.addWidget(label("Mic EQ"), len(self.EFFECTS), 1)
+        self.miceq_lbl = g.itemAtPosition(len(self.EFFECTS), 1).widget()
         self.miceq = QComboBox()
         self.miceq.setMinimumWidth(360)
         self.miceq.activated.connect(lambda i: self._set(C.VC_MICEQ, i))
@@ -2339,7 +2387,8 @@ class VoiceClarity(QWidget):
 
         lay.addSpacing(8)
         mt = QHBoxLayout()
-        mt.addWidget(label("Voice Morph", "subTitle"))
+        self.morph_title = label("Voice Morph", "subTitle")
+        mt.addWidget(self.morph_title)
         mt.addStretch()
         self.test = QPushButton("Test")
         self.test.setMinimumWidth(110)
@@ -2409,11 +2458,19 @@ class VoiceClarity(QWidget):
     def refresh(self):
         has = self.card.has(C.VC)
         self.missing.setVisible(not has)
-        for w in (self.master, self.miceq, self.test):
-            w.setVisible(has)
-        for sw, t in self.fx.values():
-            sw.setVisible(has)
-            t.setVisible(has)
+        has_miceq = has and self.card.has(C.VC_MICEQ)
+        has_morph = has and self.card.has(C.VC_MORPH)
+        self.master.setVisible(has)
+        self.miceq.setVisible(has_miceq)
+        self.miceq_lbl.setVisible(has_miceq)
+        self.test.setVisible(has_morph)
+        self.morph_title.setVisible(has_morph)
+        for name, (sw, t) in self.fx.items():
+            present = has and self.card.has(name)
+            sw.setVisible(present)
+            t.setVisible(present)
+        for b in self.morphs.buttons():
+            b.setVisible(has_morph)
         if not has:
             self.note.setText("")
             self.used_note.hide()
@@ -2629,6 +2686,10 @@ class InputSection(QWidget):
         """Show this input if PipeWire lists it or the driver has it. Returns
         whether it's shown."""
         self.node = getattr(n, self.key)
+        feature = {"optical_in": "optical_in", "rear_rca": "aux_in"}.get(self.key)
+        if feature is not None and not C.feature(feature, True):
+            self.setVisible(False)
+            return False
         has = bool(self.node) or C.has_capture_pcm(self.device) or (
             self.key == "optical_in" and card.has(C.OPTICAL_OUT))
         self.setVisible(has)
@@ -2639,7 +2700,7 @@ class InputSection(QWidget):
         # seen making one (dev builds still carry the old version)
         by_profile = self.profile and (C.driver_at_least(0, 11, 0) or n.profile_inputs)
         twice = n.extra_count.get(self.key, 0) > 1
-        self.name.setText((self.node.get("description") or self.default_name) if found
+        self.name.setText((self.node.get("description") or C.for_card(self.default_name)) if found
                           else "Not set up in PipeWire")
         self.set_default.setVisible(found)
         self.ok.setVisible(found)
@@ -3429,6 +3490,7 @@ class MixerPage(Page):
         self.master.valueChanged.connect(Throttle(
             lambda v: self.card.set(C.MASTER, C.master_pct_to_raw(v, self.card.master_max())), 30))
         self.master.muteToggled.connect(lambda m: self.card.set(C.MASTER_SW, not m))
+        self.master.btn.setVisible(bool(C.feature("master_switch", True)))
         g.addWidget(self.master, r, 1)
         r += 1
         # one slider per PipeWire channel, like the desktop's own mixer; rows are
@@ -3570,7 +3632,9 @@ class MixerPage(Page):
         self._refresh_channels()
         if not self.card.present:
             return
-        self.out_name.setText("Headphones" if self.card.get(C.OUTPUT) == 1 else "Speakers")
+        state = C.output_state(self.card)
+        self.out_name.setText({"headphones": "Headphones", "direct": "Direct Stereo"}
+                              .get(state, "Speakers"))
         raw = self.card.get(C.MASTER, 0)
         muted = not self.card.get(C.MASTER_SW, True)
         top = self.card.master_max()
@@ -3910,8 +3974,6 @@ class SettingsPage(Page):
              "Playback rates: " + ("/".join(f"{r / 1000:g}" for r in pipewire.card_rates(
                  rates, C.plays_176k4())) + " kHz" if rates in ("0", "1", "2") else "?") +
              f" · sample bits: {bits or '?'}"),
-            "5.1 rates: " + "/".join(f"{r / 1000:g}" for r in pipewire.playable_now(True, True)) + " kHz"
-            " · DSP mode: " + "/".join(f"{r / 1000:g}" for r in pipewire.playable_now(False, False)) + " kHz",
             "Driver options: " + (" · ".join(
                 f"{p}={C.module_param(p)}" for p in DEVICE_PARAMS if C.module_param(p) is not None)
                 or "none"),
@@ -3919,6 +3981,11 @@ class SettingsPage(Page):
             f"PipeWire source: {n.source['name'] if n.source else '—'}",
             f"Sound Blaster Command for Linux {__version__}",
         ]
+        if C.feature("speaker_setup", True):
+            lines.insert(3, "5.1 rates: " + "/".join(
+                f"{r / 1000:g}" for r in pipewire.playable_now(True, True)) + " kHz"
+                " · DSP mode: " + "/".join(
+                    f"{r / 1000:g}" for r in pipewire.playable_now(False, False)) + " kHz")
         self.info.setText("<br>".join(lines))
         self.rates_banner.setVisible(rates == "0")
         self.phantom_box.setVisible(self.card.has(C.HU_PHANTOM) and self.card.writable(C.HU_PHANTOM))
