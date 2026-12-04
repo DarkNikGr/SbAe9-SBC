@@ -596,11 +596,9 @@ class PlaybackPage(Page):
         self.group = QButtonGroup(self)
         self.r_spk = QRadioButton()
         self.r_hp = QRadioButton()
-        self.r_direct = QRadioButton()
         self.group.addButton(self.r_spk, 0)
         self.group.addButton(self.r_hp, 1)
-        self.group.addButton(self.r_direct, 2)
-        self._output_states = {0: "speakers", 1: "headphones", 2: "direct"}
+        self._output_states = {0: "speakers", 1: "headphones"}
         self.group.idClicked.connect(
             lambda i: self.ctx.set_output(self._output_states.get(i, "speakers")))
 
@@ -713,12 +711,6 @@ class PlaybackPage(Page):
         self.hp_sub.setText(hp_where())
         self.hp_sub.setToolTip(headphones_tip())
         left.addWidget(w)
-        # The ZxR: Direct Stereo is a third Output Select value, not a switch.
-        dw, dg, self.direct_sub = out_row(self.r_direct, "direct", "Direct Stereo")
-        self.direct_sub.setText("DSP bypassed; the stream's own rate")
-        self.direct_row = dw
-        left.addWidget(dw)
-        self.direct_row.setVisible(bool(C.feature("direct_select", False)))
 
         left.addSpacing(6)
         dm = QHBoxLayout()
@@ -1084,11 +1076,9 @@ class PlaybackPage(Page):
 
         if not self.card.present:
             return
-        state = C.output_state(self.card)
+        state = C.shown_output(self.card)
         out = 1 if state == "headphones" else 0
-        (self.r_hp if state == "headphones" else
-         self.r_direct if state == "direct" else self.r_spk).setChecked(True)
-        self.direct_row.setVisible(bool(C.feature("direct_select", False)))
+        (self.r_hp if out else self.r_spk).setChecked(True)
         plugged = self.card.has(C.HU_PHONES) and bool(self.card.get(C.HU_PHONES))
         self._refresh_hp_gain()
         card_jack = not self.card.has(C.HU_PHONES) and self.card.has(C.CARD_PHONES)
@@ -1127,6 +1117,11 @@ class PlaybackPage(Page):
             self.spk_cfg.setCurrentIndex(self.card.get(C.SPEAKER_CFG, 0) or 0)
         direct = C.direct_on(self.card)
         self.spk_cfg.setEnabled(has_cfg and not direct)
+        if C.single_output():
+            # The ZxR has no separate Direct switch: Output Select itself is
+            # Direct Stereo, so leave the two outputs alone until Direct is off.
+            for r in (self.r_spk, self.r_hp):
+                r.setEnabled(not direct)
         # In Direct Mode the DSP (and Speaker Config) is bypassed: the stream's
         # channels go straight to the outputs.
         shown = ("5.1" if layout == "surround" else "2.0") if direct else cfg
@@ -3633,9 +3628,8 @@ class MixerPage(Page):
         self._refresh_channels()
         if not self.card.present:
             return
-        state = C.output_state(self.card)
-        self.out_name.setText({"headphones": "Headphones", "direct": "Direct Stereo"}
-                              .get(state, "Speakers"))
+        state = C.shown_output(self.card)
+        self.out_name.setText("Headphones" if state == "headphones" else "Speakers")
         raw = self.card.get(C.MASTER, 0)
         muted = not self.card.get(C.MASTER_SW, True)
         top = self.card.master_max()

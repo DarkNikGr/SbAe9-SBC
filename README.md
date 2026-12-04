@@ -310,13 +310,17 @@ About 300 tests, done in under half a minute, no card needed. They run
 against a fake AE-9 and a fake PipeWire with settings in a temp folder, so
 nothing touches your card, your PipeWire or `~/.config`.
 
-### ZxR Direct Stereo: audible Output Select test
+### ZxR Direct Mode: audible Output Select test
 
 The ZxR is one PipeWire output/sink: ALSA PCM 0 plays both the processed output
-(Speakers/Headphones) and Direct Stereo, and `Output Select` picks which one.
-Changing that control alone is enough, so the desktop keeps the same sink and
-the card profile never moves. This is a manual check of that hand-off, with the
-desktop audio stack running:
+(Speakers/Headphones) and Direct Stereo. In the app, **Speakers** and
+**Headphones** are the two outputs and **Direct Mode** is the separate switch;
+under the hood Direct Mode is the **Direct Stereo** value of `Output Select`.
+While Direct Mode is on, the output selector shows the remembered output and
+is read-only; turn Direct Mode off to choose Speakers or Headphones. Changing
+that control alone is enough, so the desktop keeps the same sink and the card
+profile never moves. This is a manual check of that hand-off, with the desktop
+audio stack running:
 
 ```sh
 ./tools/zxr_audible_test.py
@@ -325,12 +329,12 @@ desktop audio stack running:
 No root is needed. The script finds the ZxR, saves `Output Select` and the sink
 volume/mute, then:
 
-1. sets `Output Select` to **Direct Stereo**, checks that the PipeWire sink is
-   still the same node, prints it, and plays a 1.2 s 440 Hz tone through it with
-   `pw-play`;
-2. sets `Output Select` to the processed value (Speakers/Headphones), checks
-   that the sink is still that same node, prints it, and plays the same tone
-   again;
+1. sets `Output Select` to **Direct Stereo** (Direct Mode on), checks that the
+   PipeWire sink is still the same node, prints it, and plays a 1.2 s 440 Hz
+   tone through it with `pw-play`;
+2. sets `Output Select` back to the remembered Speakers/Headphones value
+   (Direct Mode off), checks that the sink is still that same node, prints it,
+   and plays the same tone again;
 3. restores `Output Select` and the sink volume/mute, even if a step fails or
    you press Ctrl-C. It never switches the card profile, so there is no profile
    to restore.
@@ -341,11 +345,11 @@ prints the plan; it changes nothing and plays nothing.
 
 **What you should hear**
 
-- **First tone — Direct Stereo:** one clean 440 Hz tone, in both ears, for
+- **First tone — Direct Mode on:** one clean 440 Hz tone, in both ears, for
   about one second. It should not be silent and should not crackle.
-- **Second tone — processed output:** the same 440 Hz note, in both ears, at
-  the same pitch. The level may be slightly different, but there must be
-  sound.
+- **Second tone — Direct Mode off:** the same 440 Hz note, in both ears, at
+  the same pitch, through the remembered output. The level may be slightly
+  different, but there must be sound.
 - The switch between them should be a brief gap, not a move to a different
   device. Each tone plays exactly once. A repeated tone, a click, or only one
   channel is a failure.

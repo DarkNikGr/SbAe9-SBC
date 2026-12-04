@@ -116,7 +116,8 @@ class ControlMapTest(ZxrCase):
         self.assertEqual(C.output_state(card), "headphones")
         self.assertEqual(C.set_output(card, "speakers"), 0)
         self.assertEqual(self.card("Output Select"), 1)
-        self.assertEqual(C.set_output(card, "direct"), 0)
+        # Direct Stereo is Direct Mode internally, not a third output choice.
+        self.assertEqual(C.set_direct(card, True), 0)
         self.assertEqual(self.card("Output Select"), 2)
         self.assertEqual(C.output_state(card), "direct")
         self.assertTrue(C.direct_on(card))
@@ -128,11 +129,13 @@ class ControlMapTest(ZxrCase):
         self.assertEqual(self.card("Output Select"), 2)
         self.assertTrue(C.direct_on(card))
         self.assertEqual(C.last_output_state(), "headphones")
+        self.assertEqual(C.shown_output(card), "headphones")   # not a third output
         self.assertEqual(C.playback_pcm(card), "pcm0p")   # PCM 0 plays Direct too
         self.assertEqual(C.playback_pcm(), "pcm0p")       # the open mixer
         self.assertEqual(C.set_direct(card, False), 0)
         self.assertEqual(self.card("Output Select"), 0)   # headphones came back
         self.assertFalse(C.direct_on(card))
+        self.assertEqual(C.shown_output(card), "headphones")
         self.assertEqual(C.playback_pcm(card), "pcm0p")
 
     def test_master_scale(self):
@@ -252,7 +255,7 @@ class ProfileSwitchTest(ZxrCase):
             self.assertEqual(self.card("Output Select"), 1)   # speakers came back
         self.assertEqual(switched, [])
 
-    def test_set_output_to_speakers_leaves_direct_without_a_profile_move(self):
+    def test_set_output_while_direct_is_read_only(self):
         n = self.Node(self.NAMES[2])        # stereo + optical out
         switched = []
 
@@ -267,10 +270,14 @@ class ProfileSwitchTest(ZxrCase):
                 mock.patch.object(self.ctx, "switch_card_profile", side_effect=switch):
             self.ctx.set_direct(True)
             self.settle()
+            self.assertEqual(self.card("Output Select"), 2)
             self.ctx.set_output("speakers")
             self.settle()
-        self.assertEqual(C.output_state(self.ctx.card), "speakers")
-        self.assertEqual(n.current, self.NAMES[2])       # optical out left alone
+            self.assertEqual(self.card("Output Select"), 2)   # still Direct Stereo
+            self.ctx.set_direct(False)
+            self.settle()
+        self.assertEqual(self.card("Output Select"), 1)       # speakers came back
+        self.assertEqual(n.current, self.NAMES[2])            # optical out left alone
         self.assertEqual(switched, [])
 
 
@@ -345,17 +352,23 @@ class CtlTest(ZxrCase):
     def test_direct_and_output(self):
         self.assertEqual(self.ctl("direct", "1")[1]["ok"], True)
         self.assertEqual(self.card("Output Select"), 2)
+        code, out = self.ctl("output", "headphones")
+        self.assertFalse(out["ok"])
+        self.assertIn("Direct Mode is on", out["error"])
+        self.assertEqual(self.card("Output Select"), 2)   # still Direct Stereo
         code, st = self.ctl("status")
         self.assertTrue(st["direct"])
-        self.assertEqual(st["output"], "direct")
+        self.assertEqual(st["output"], "speakers")   # remembered, not Direct Stereo
         self.assertEqual(self.ctl("direct", "0")[1]["ok"], True)
         self.assertEqual(self.card("Output Select"), 1)
         self.assertEqual(self.ctl("output", "headphones")[1]["ok"], True)
         self.assertEqual(self.card("Output Select"), 0)
-        self.assertEqual(self.ctl("output", "direct")[1]["ok"], True)
-        self.assertEqual(self.card("Output Select"), 2)
-        self.assertEqual(self.ctl("output", "toggle")[1]["ok"], True)
+        code, out = self.ctl("output", "direct")
+        self.assertFalse(out["ok"])
+        self.assertIn("speakers or headphones", out["error"])
         self.assertEqual(self.card("Output Select"), 0)
+        self.assertEqual(self.ctl("output", "toggle")[1]["ok"], True)
+        self.assertEqual(self.card("Output Select"), 1)
 
     def test_rates_are_the_zxr_set(self):
         self.assertTrue(self.ctl("rate", "192000")[1]["ok"])
@@ -411,9 +424,50 @@ class UiTest(ZxrCase):
         self.assertTrue(pg.spk_cfg.isHidden())               # Speaker Config
         self.assertTrue(pg.optical.isHidden())               # always-on optical
         self.assertFalse(pg.optical_box.isHidden())
-        self.assertFalse(pg.direct_row.isHidden())
+        self.assertEqual(len(pg.group.buttons()), 2)         # Speakers / Headphones
+        self.assertFalse(hasattr(pg, "r_direct"))            # Direct is a switch
+        self.assertFalse(pg.direct.isHidden())
         self.assertEqual([pg.hp_gain.itemText(i) for i in range(pg.hp_gain.count())],
                          ["Low (0 dB)", "600 Ohm (ACM)"])
+
+    def test_direct_switch_writes_the_control_and_keeps_two_outputs(self):
+        pg = self.page(pages.PlaybackPage)
+        C.set_output(pg.ctx.card, "headphones")
+        pg.refresh()
+        self.assertTrue(pg.r_hp.isChecked())
+
+        pg.direct.setChecked(True)
+        self.settle()
+        self.assertEqual(self.card("Output Select"), 2)
+        self.assertTrue(pg.direct.isChecked())
+        pg.refresh()
+        self.assertTrue(pg.r_hp.isChecked())      # shows where it comes back to
+        self.assertFalse(pg.r_spk.isChecked())
+        self.assertFalse(pg.r_spk.isEnabled())    # Direct owns the output
+        self.assertFalse(pg.r_hp.isEnabled())
+
+        pg.direct.setChecked(False)
+        self.settle()
+        self.assertEqual(self.card("Output Select"), 0)
+        self.assertFalse(pg.direct.isChecked())
+        pg.refresh()
+        self.assertTrue(pg.r_hp.isChecked())
+        self.assertTrue(pg.r_spk.isEnabled())
+        self.assertTrue(pg.r_hp.isEnabled())
+
+    def test_bottom_bar_keeps_two_outputs_while_direct(self):
+        w = self.window()
+        C.set_output(self.ctx.card, "headphones")
+        C.set_direct(self.ctx.card, True)
+        w.refresh()
+        self.assertFalse(w.output_switch.right())   # remembered headphones
+        self.assertFalse(w.output_switch.isEnabled())   # read-only in Direct Mode
+        self.assertFalse(w.direct_switch.right())   # Direct on
+        self.assertTrue(w.direct_switch.isVisibleTo(w))
+        C.set_direct(self.ctx.card, False)
+        w.refresh()
+        self.assertTrue(w.output_switch.isEnabled())
+        self.assertFalse(w.output_switch.right())   # headphones restored
 
     def test_digital_names_the_zxr(self):
         pg = self.page(pages.PlaybackPage)
@@ -435,9 +489,13 @@ class UiTest(ZxrCase):
         pg = self.page(pages.MixerPage)
         self.assertEqual(pg.out_name.text(), "Speakers")
         self.assertTrue(pg.master.btn.isHidden())
-        C.set_output(pg.ctx.card, "direct")
+        C.set_output(pg.ctx.card, "headphones")
+        C.set_direct(pg.ctx.card, True)
         pg.refresh()
-        self.assertEqual(pg.out_name.text(), "Direct Stereo")
+        self.assertEqual(pg.out_name.text(), "Headphones")   # not Direct Stereo
+        C.set_direct(pg.ctx.card, False)
+        pg.refresh()
+        self.assertEqual(pg.out_name.text(), "Headphones")
 
     def test_settings(self):
         pg = self.page(pages.SettingsPage)

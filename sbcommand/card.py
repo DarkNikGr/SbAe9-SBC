@@ -826,6 +826,13 @@ def remember_output(state):
         _last_output[0] = state
 
 
+def shown_output(card):
+    """The output to show as selected: Direct Stereo is Direct Mode, not a
+    third output, so show the Speakers/Headphones it returns to (the ZxR)."""
+    state = output_state(card)
+    return _last_output[0] if state == "direct" else state
+
+
 def has_direct(card):
     """The card can switch Direct Mode: a Direct Mode Switch (AE-9/AE-7) or a
     Direct Stereo value of the ZxR's Output Select."""

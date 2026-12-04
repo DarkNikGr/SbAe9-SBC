@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""Audible Direct Stereo test for the ZxR (ALSA control only).
+"""Audible Direct Mode test for the ZxR (ALSA control only).
 
     ./tools/zxr_audible_test.py [--dry-run]
 
 The ZxR is one PipeWire output/sink: ALSA PCM 0 plays both the processed
-output (Speakers/Headphones) and Direct Stereo, and "Output Select" picks
-which one.  The script moves that control and plays a short 440 Hz tone
-through each value.  It never switches the card profile, so the desktop sink
-stays in place and the audio should follow the control with only a brief gap.
+output (Speakers/Headphones) and Direct Stereo.  Direct Mode is the
+"Direct Stereo" value of "Output Select"; leaving it returns to the remembered
+Speakers/Headphones value.  The script moves that one control and plays a
+short 440 Hz tone through both states.  It never switches the card profile, so
+the desktop sink stays in place and the audio should follow the control with
+only a brief gap.
 
 It is a temporary test, not part of the app:
 
@@ -383,16 +385,16 @@ def run_test(args):
     if DIRECT_ITEM not in items:
         raise TestError(f"'{OUTPUT_CONTROL}' has no {DIRECT_ITEM!r} item (has: "
                         + ", ".join(items) + ")")
-    processed = output if output and output != DIRECT_ITEM else next(
+    remembered = output if output and output != DIRECT_ITEM else next(
         (i for i in PROCESSED_ITEMS if i in items),
         next((i for i in items if i != DIRECT_ITEM), None))
-    if not processed:
-        raise TestError(f"'{OUTPUT_CONTROL}' has no processed (Speakers/Headphones) item")
+    if not remembered:
+        raise TestError(f"'{OUTPUT_CONTROL}' has no remembered (Speakers/Headphones) item")
 
     snapshot = take_snapshot(card, sink)
     print(f"current {OUTPUT_CONTROL}: {snapshot['output']!r}")
     print(f"current sink: {sink_text(sink)}")
-    print(f"processed output: {processed}")
+    print(f"Direct Mode off returns to: {remembered}")
     print("mode: ALSA Output Select only (no card-profile switch)")
     print(f"tone: {TONE_HZ:g} Hz, {TONE_SECONDS:g} s, amplitude {TONE_AMPLITUDE:.0%}; "
           f"volume capped at {TEST_VOLUME:.0%}")
@@ -405,7 +407,7 @@ def run_test(args):
         make_tone(tone)
         cap_sink_volume(sink, snapshot["volume"], snapshot["muted"])
 
-        print("\n-- Direct Stereo (same sink) --")
+        print("\n-- Direct Mode on (Direct Stereo, same sink) --")
         if output != DIRECT_ITEM:
             amixer_set(card, DIRECT_ITEM)
             wait_output(card, DIRECT_ITEM)
@@ -419,9 +421,9 @@ def run_test(args):
         print("playing 440 Hz tone through Direct Stereo...")
         play_tone(sink, tone)
 
-        print("\n-- processed output (same sink) --")
-        amixer_set(card, processed)
-        wait_output(card, processed)
+        print("\n-- Direct Mode off (remembered output, same sink) --")
+        amixer_set(card, remembered)
+        wait_output(card, remembered)
         after = find_sink(pw_dump(), card)
         if not same_sink(sink, after):
             raise TestError("the sink changed after Output Select moved: "
@@ -429,7 +431,7 @@ def run_test(args):
         sink = after
         cap_sink_volume(sink, snapshot["volume"], snapshot["muted"])
         print_state("now", card, sink)
-        print("playing 440 Hz tone through the processed output...")
+        print(f"playing 440 Hz tone through the remembered output ({remembered})...")
         play_tone(sink, tone)
 
         print("\nBoth tones finished through the same sink.")
@@ -461,8 +463,8 @@ def _sigterm(_signum, _frame):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Play a tone through the ZxR's Direct Stereo and processed "
-                    "outputs on the same sink, moving only Output Select.")
+        description="Play a tone with ZxR Direct Mode on and off on the same "
+                    "sink, moving only Output Select.")
     parser.add_argument("--dry-run", action="store_true",
                         help="check detection and print the plan; change nothing")
     args = parser.parse_args(argv)

@@ -186,14 +186,17 @@ class Context(QObject):
             (leave_to is not None and C.output_state(self.card) != leave_to)))
 
     def set_output(self, state):
-        """Pick speakers/headphones/Direct Stereo on the managed card. On a
-        single-output card (the ZxR) that is only the ALSA control, so leaving
-        Direct Stereo is a direct write too; the older ZxR fallback also moves
-        the PipeWire profile with it (PCM 0 vs PCM 1)."""
+        """Pick speakers/headphones on the managed card (Direct Stereo goes
+        through Direct Mode). On a single-output card (the ZxR) that is only
+        the ALSA control; the older ZxR fallback also moves the PipeWire
+        profile with it (PCM 0 vs PCM 1)."""
         if state == "direct":
             self.set_direct(True)
         elif C.single_output():
-            C.set_output(self.card, state)
+            # Direct Stereo is the same control: leave it alone while it is on
+            # (the output selector is read-only then).
+            if not C.direct_on(self.card):
+                C.set_output(self.card, state)
         elif C.is_zxr() and C.direct_on(self.card):
             self.set_direct(False, leave_to=state)
         else:
@@ -451,6 +454,8 @@ class PillSwitch(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        if not self.isEnabled():
+            p.setOpacity(0.45)      # read-only (Direct Mode owns the output)
         right = self.right()
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T.PANEL))
@@ -475,15 +480,10 @@ class OutputSwitch(PillSwitch):
         self.ctx = ctx
 
     def right(self):
-        state = C.output_state(self.card)
-        if state == "direct":
-            state = C.last_output_state()
-        return state == "speakers"
+        return C.shown_output(self.card) == "speakers"
 
     def toggle(self):
-        current = C.output_state(self.card)
-        if current == "direct":
-            current = C.last_output_state()
+        current = C.shown_output(self.card)
         state = "speakers" if current == "headphones" else "headphones"
         if self.ctx is not None:
             self.ctx.set_output(state)
@@ -1055,6 +1055,13 @@ class MainWindow(QMainWindow):
             return
         direct = C.direct_on(self.card)
         self.direct_switch.setVisible(C.has_direct(self.card))
+        if C.single_output():
+            # One output/sink and no separate output control while Direct
+            # Stereo is on: show the remembered output, but make it read-only.
+            self.output_switch.setEnabled(not direct)
+            self.output_switch.setToolTip(
+                "Direct Mode is on: turn it off to change Speakers / Headphones"
+                if direct else output_tip())
         sbx = self.card.get(C.SBX, False)
         if direct:
             self.dot.set_color(T.DOT_IDLE)

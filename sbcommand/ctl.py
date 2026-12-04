@@ -155,7 +155,7 @@ def status(card, settings):
         "has_direct": C.has_direct(card),
         "sbx": bool(card.get(C.SBX, False)),
         "sbx_enabled": not direct and not card.inactive(C.SBX),
-        "output": C.output_state(card),
+        "output": C.shown_output(card),
         "rate_pick": settings["rate_mode"] or 0,
         "rate_forced": num("clock.force-rate"),
         "rates": offered,
@@ -206,6 +206,10 @@ def change(card, settings, cmd, arg, extra=()):
             return False, "SBX works with Direct Mode off: switch to DSP first."
         err = card.write(C.SBX, bool(n))
     elif cmd == "output":
+        if C.single_output() and C.direct_on(card):
+            return False, "output: Direct Mode is on; turn it off to choose speakers or headphones"
+        if arg == "direct" and C.single_output():
+            return False, "output: speakers or headphones (use direct for Direct Mode)"
         if arg == "direct" and not C.feature("direct_select", False):
             return False, "output: speakers or headphones"
         if arg not in ("speakers", "headphones", "direct"):
@@ -287,8 +291,7 @@ def state_text(card, cmd):
     if cmd == "sbx":
         return "SBX on" if card.get(C.SBX, False) else "SBX off"
     if cmd == "output":
-        return {"speakers": "Speakers", "headphones": "Headphones",
-                "direct": "Direct Stereo"}.get(C.output_state(card), "Speakers")
+        return "Headphones" if C.shown_output(card) == "headphones" else "Speakers"
     return "Done"
 
 
