@@ -26,6 +26,14 @@ driver ([SbAe9-Drv](https://github.com/3xHelix/SbAe9-Drv)).
   stream non-audio itself (PCM 4's IEC958 control is left alone). The ZxR's
   What U Hear is stereo, so the encoder sends 2.0; for 5.1 play a pre-encoded
   AC-3/DTS file with `ae9-optical-passthrough`.
+- ZxR: Speaker Setup exposes `Full-Range Front` and `Full-Range Rear` (off
+  sends that pair's bass to the subwoofer). They are disabled outside an LFE
+  layout (2.1/4.1/5.1) and while Direct Mode is on.
+- ZxR: 600 Ohm reads the live `ACM 600 Ohm Gain` value on every output,
+  profile and Direct change and is disabled unless Headphones is selected.
+- ZxR: the DBpro's optical and RCA inputs are named and use PCM 3 and 6;
+  they, and the optical-out controls, are hidden when the driver has no DBpro
+  (it registers no DBpro PCMs without the daughterboard).
 
 ## 0.25.0 (2026-12-04)
 

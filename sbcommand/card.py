@@ -87,6 +87,10 @@ BASS_SUB_BOOST = "Bass Redirect Sub Boost Switch"  # on/off (driver 0.10.1+)
 # BassManagement_SubwooferBoost is a bool): 0 = off, SUB_BOOST_OLD_ON = on.
 BASS_SUB_GAIN_OLD = "Bass Redirect Sub Gain Volume"
 SUB_BOOST_OLD_ON = 6
+# The ZxR's full-range pairs: on keeps a pair's own bass, off redirects it to
+# the sub (only layouts with an LFE channel use them).
+FULL_RANGE_FRONT = "Full-Range Front Speakers"
+FULL_RANGE_REAR = "Full-Range Rear Speakers"
 SPEAKER_CHANNELS = ["Front L", "Front R", "Center", "Sub", "Rear L", "Rear R"]
 SPEAKER_TYPES = {"Tower": 80, "Desktop": 120}     # Windows sets the crossover from these
 CM_DELAY_MS = 0.0293867                           # the driver's delay per cm (sound at 340.29 m/s)
@@ -1258,8 +1262,25 @@ def has_playback_pcm(device, card_id=None):
 
 def has_capture_pcm(device, card_id=None):
     """The driver offers capture device `device` (1 = optical in, 2 = What U Hear,
-    3 = head unit rear RCA)."""
+    3 = head unit rear RCA; the ZxR's DBpro: 3 = optical in, 6 = rear RCA)."""
     return ae9.has_capture_pcm(device, card_id or _this_id())
+
+
+# The ZxR's DBpro PCMs (the driver registers them only when the daughterboard
+# was present at probe): optical in 3, optical out 4, rear RCA in 6.
+ZXR_DBPRO_PCMS = ((False, 3), (True, 4), (False, 6))
+
+
+def has_dbpro(card_id=None):
+    """The ZxR's DBpro daughterboard is present: any of its PCMs exists.
+
+    Always True on other cards: they have no DBpro to gate their inputs and
+    optical output on. A DBpro first connected after the driver loaded needs
+    a reload (the driver registers its PCMs at probe)."""
+    if not is_zxr():
+        return True
+    return any(has_playback_pcm(n, card_id) if play else has_capture_pcm(n, card_id)
+               for play, n in ZXR_DBPRO_PCMS)
 
 
 def module_version():

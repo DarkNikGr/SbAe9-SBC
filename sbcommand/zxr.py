@@ -119,9 +119,44 @@ def _model_by_card_id(card_id):
     return _real_model_by_card_id(card_id)
 
 
+# The ZxR's capture devices differ from the AE-9's (the kit's EXTRA_INPUTS):
+# the DBpro puts optical in on PCM 3 and the rear RCA on PCM 6, not 1 and 3.
+_ZXR_INPUT_DEVICES = {"optical_in": 3, "rear_rca": 6}
+
+
+def _is_zxr_props(props):
+    """The PipeWire node/device is the ZxR's (by ALSA id, driver or hw path)."""
+    return (str(props.get("alsa.id", "")).upper() == ZXR.card_id.upper()
+            or str(props.get("alsa.driver_name", "")).replace("-", "_")
+            == ZXR_DRIVER.replace("-", "_")
+            or str(props.get("api.alsa.path", "")).upper().startswith(
+                f"HW:{ZXR.card_id.upper()},"))
+
+
+def _input_kind(props):
+    """ae9.input_kind(), with the ZxR's DBpro devices mapped correctly.
+
+    The kit's AE-9 map has optical in on PCM 1 and rear RCA on PCM 3; on the
+    ZxR PCM 3 is optical in and PCM 6 is the rear RCA, so the AE-9 map would
+    call the DBpro's optical input the rear RCA."""
+    if _is_zxr_props(props):
+        dev = _our_dev(props)
+        for key, number in _ZXR_INPUT_DEVICES.items():
+            if dev == number:
+                return key
+        name = str(props.get("node.name", "")).lower()
+        desc = str(props.get("node.description", "")).lower()
+        if "optical" in name or "optical" in desc or "iec958" in name:
+            return "optical_in"
+        if "line_in" in name or "rear rca" in desc:
+            return "rear_rca"
+    return _real_input_kind(props)
+
+
 def register():
     """Add the ZxR to the kit's model table and PipeWire checks (idempotent)."""
     global _registered, _real_model_by_name, _real_model_by_card_id, _OUR_HW
+    global _real_input_kind
     if _registered:
         return ZXR
     boards.MODELS.setdefault("zxr", ZXR)
@@ -138,5 +173,7 @@ def register():
     ae9.is_our_card = _is_our_card
     ae9._our_dev = _our_dev
     ae9._OUR_HW = _OUR_HW
+    _real_input_kind = ae9.input_kind
+    ae9.input_kind = _input_kind
     _registered = True
     return ZXR

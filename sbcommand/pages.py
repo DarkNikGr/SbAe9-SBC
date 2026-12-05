@@ -1164,8 +1164,8 @@ class PlaybackPage(Page):
 
     def _set_hp_gain(self, value):
         """Pick the headphone gain. The ZxR's 600 Ohm switch only takes while
-        Headphones is selected and Master is at -36 dB or lower, so prepare
-        both first instead of letting the write fail."""
+        Headphones is selected, so prepare that first instead of letting the
+        write fail."""
         if value and C.hp_gain_boolean(self.card):
             # GPIO pin 1 is a relay for a 600 ohm headphone load, not a
             # volume boost (upstream patch_ca0132.c). It only needs the
@@ -1181,7 +1181,8 @@ class PlaybackPage(Page):
         if not has:
             return
         choices = C.hp_gain_choices(self.card)
-        if C.hp_gain_boolean(self.card):
+        boolean = C.hp_gain_boolean(self.card)
+        if boolean:
             self.hp_gain.setToolTip("600 Ohm ACM relay (headphone load). Only while Output is "
                                    "Headphones; it changes the load, not the volume.")
         else:
@@ -1191,9 +1192,16 @@ class PlaybackPage(Page):
             self.hp_gain.clear()
             for value, text in choices:
                 self.hp_gain.addItem(text, value)
+        # Read the live value: the ZxR keeps the 600 Ohm relay setting across
+        # output and Direct changes now, so never show a remembered one.
         value = self.card.get(C.HP_GAIN, 0) or 0
-        if C.hp_gain_boolean(self.card):
+        if boolean:
             value = 1 if value else 0
+            # The relay only applies to the ACM headphones. Speakers and
+            # Direct Stereo don't have that load; the value is kept for later.
+            self.hp_gain.setEnabled(C.output_state(self.card) == "headphones")
+        else:
+            self.hp_gain.setEnabled(True)
         self.hp_gain.setCurrentIndex(max(0, self.hp_gain.findData(value)))
 
     def _hp_hint_later(self):
@@ -1372,7 +1380,7 @@ class PlaybackPage(Page):
         if not has:
             return None
         node = n.optical_out
-        self.oo_name.setText((node.get("description") or C.for_card("AE-9 Optical Out")) if node
+        self.oo_name.setText((node.get("description") or optical_out_name()) if node
                              else "Not set up in PipeWire")
         self.oo_default.setVisible(bool(node))
         self.oo_ok.setVisible(bool(node))
@@ -1514,7 +1522,16 @@ class PlaybackPage(Page):
     def _refresh_optical(self, layout):
         switch = self.card.has(C.OPTICAL_OUT)
         has = switch or bool(C.feature("optical_out", False))
+        # The ZxR's optical out is the DBpro's (PCM 4, and PCM 5 for
+        # passthrough): without the daughterboard the driver registers
+        # neither, so don't offer a control that can't play anything.
+        dbpro_missing = C.is_zxr() and not C.has_dbpro()
+        if dbpro_missing:
+            has = False
         self.optical_box.setVisible(has)
+        self.optical_missing.setText(
+            "Optical out and in are on the DBpro: connect it and reload the driver."
+            if dbpro_missing else "Optical out and in need driver v0.8.0 or newer.")
         self.optical_missing.setVisible(not has)
         self.optical_switch_row.setVisible(has)
         self.optical.setVisible(switch)
@@ -1625,10 +1642,23 @@ OPTICAL_TIP = ("Optical (S/PDIF) out plays what the main output plays, so you ca
 
 
 
+def optical_out_name():
+    """The optical output's name: the DBpro's on the ZxR."""
+    return "DBpro Optical Out" if C.is_zxr() else C.for_card("AE-9 Optical Out")
+
+
 def optical_tip():
-    """OPTICAL_TIP on the AE-9; the AE-7's own (driver 0.14.0: no mirror)."""
+    """OPTICAL_TIP on the AE-9; the ZxR's DBpro and the AE-7's own."""
     if C.is_ae9():
         return OPTICAL_TIP
+    if C.is_zxr():
+        return ("Optical (S/PDIF) out is the DBpro's, an output of its own: apps that play "
+                f"there get the jack, 44.1–{optical_top_khz()} kHz, 16 or 24-bit stereo, bit "
+                "for bit, without the DSP. Set the level on your receiver.\n\n"
+                "It doesn't copy the main output: optical is quiet unless an app plays to it "
+                "(or \"Main output with effects\" is picked below).\n\n"
+                "AC-3/DTS goes to PCM 5 from the Encoder page; the driver marks that stream "
+                "non-audio.")
     return C.for_card(
         "Optical (S/PDIF) out is an output of its own, \"AE-9 Optical Out\": apps that play "
         f"there get the jack, 44.1–{optical_top_khz()} kHz, 16 or 24-bit stereo, bit for bit, "
@@ -2090,6 +2120,11 @@ BASS_REDIRECT_TIP = (
     "speakers keep their bass down to 80 Hz, Desktop speakers hand it over below 120 Hz. "
     "Custom picks any frequency from 50 to 200 Hz.\n\n"
     "Subwoofer boost turns up the redirected bass (Creative's subwoofer boost, on or off).")
+FULL_RANGE_TIP = (
+    "Full-Range keeps a speaker pair's own bass: turn it off to send that pair's low end to "
+    "the subwoofer (with Bass Redirect on).\n\n"
+    "It only applies to layouts with a sub (2.1, 4.1 and 5.1); 2.0 and 4.0 have no LFE "
+    "channel to redirect to. The DSP does it, so it works with Direct Mode off.")
 CALIBRATION_TIP = (
     "Level raises or lowers one speaker, from -12 to +12 dB, to even out a setup where "
     "some speakers are louder than others.\n\n"
@@ -2176,6 +2211,26 @@ class SpeakerSetup(QWidget):
         self.redirect_grid = QWidget()
         self.redirect_grid.setLayout(g)
         bl.addWidget(self.redirect_grid)
+
+        # full-range front/rear (the ZxR's full-range pair switches)
+        self.full_range_row = QWidget()
+        fr = QHBoxLayout(self.full_range_row)
+        fr.setContentsMargins(0, 0, 0, 0)
+        fr.setSpacing(16)
+        self.full_front = QCheckBox("Full-Range Front")
+        self.full_front.setToolTip(FULL_RANGE_TIP)
+        self.full_front.toggled.connect(
+            lambda on: self.card.set(C.FULL_RANGE_FRONT, on))
+        fr.addWidget(self.full_front)
+        self.full_rear = QCheckBox("Full-Range Rear")
+        self.full_rear.setToolTip(FULL_RANGE_TIP)
+        self.full_rear.toggled.connect(
+            lambda on: self.card.set(C.FULL_RANGE_REAR, on))
+        fr.addWidget(self.full_rear)
+        fr.addWidget(info_button(FULL_RANGE_TIP))
+        fr.addStretch()
+        bl.addWidget(self.full_range_row)
+        self.full_range_row.setVisible(False)
 
         # calibration
         bl.addSpacing(8)
@@ -2314,6 +2369,21 @@ class SpeakerSetup(QWidget):
         self.sub_boost.blockSignals(True)
         self.sub_boost.setChecked(self._sub_boost_on())
         self.sub_boost.blockSignals(False)
+        # full-range front/rear: only the ZxR has these, and only an LFE
+        # layout (2.1/4.1/5.1) uses them
+        has_full = card.has(C.FULL_RANGE_FRONT) or card.has(C.FULL_RANGE_REAR)
+        self.full_range_row.setVisible(has_full)
+        lfe = cfg.endswith(".1")
+        for w, name in ((self.full_front, C.FULL_RANGE_FRONT),
+                        (self.full_rear, C.FULL_RANGE_REAR)):
+            has_one = card.has(name)
+            w.setVisible(has_one)
+            w.setEnabled(lfe)
+            w.blockSignals(True)
+            w.setChecked(bool(card.get(name, True)) if has_one else False)
+            w.blockSignals(False)
+            w.setToolTip(FULL_RANGE_TIP if lfe else
+                         FULL_RANGE_TIP + f"\n\nNot in your {cfg} Speaker Config: no sub.")
 
         used = CONFIG_CHANNELS.get(cfg, C.SPEAKER_CHANNELS)
         for ch, (name, lvl, lvl_val, dist, delay) in self.rows.items():
@@ -2704,12 +2774,20 @@ class InputSection(QWidget):
         """Show this input if PipeWire lists it or the driver has it. Returns
         whether it's shown."""
         self.node = getattr(n, self.key)
-        feature = {"optical_in": "optical_in", "rear_rca": "aux_in"}.get(self.key)
+        zxr_dbpro = C.is_zxr() and self.key in ("optical_in", "rear_rca")
+        feature = {"optical_in": "optical_in",
+                   "rear_rca": "line_in" if zxr_dbpro else "aux_in"}.get(self.key)
         if feature is not None and not C.feature(feature, True):
             self.setVisible(False)
             return False
+        # The driver registers the DBpro's PCMs only when the daughterboard
+        # was present: without it there is nothing to record from, even if a
+        # stale PipeWire node is still listed.
+        if zxr_dbpro and not C.has_dbpro():
+            self.setVisible(False)
+            return False
         has = bool(self.node) or C.has_capture_pcm(self.device) or (
-            self.key == "optical_in" and card.has(C.OPTICAL_OUT))
+            self.key == "optical_in" and not C.is_zxr() and card.has(C.OPTICAL_OUT))
         self.setVisible(has)
         if not has:
             return False
@@ -2738,14 +2816,16 @@ class InputSection(QWidget):
             self.ok.setPixmap(icons.pixmap("check", T.ACCENT_HI if default else T.DIM, 22))
             self.note.setText(self.about)
             if twice and by_profile:
+                conf = "creative-zxr.conf" if C.is_zxr() else self.conf
                 self.note.setText(
                     f"{self.about}\n\nPipeWire lists this input twice: driver 0.11.0 adds it by "
-                    f"itself now, so delete ~/.config/pipewire/pipewire.conf.d/{self.conf} and "
+                    f"itself now, so delete ~/.config/pipewire/pipewire.conf.d/{conf} and "
                     "restart PipeWire (systemctl --user restart pipewire).")
         elif by_profile:
+            conf = "creative-zxr.conf" if C.is_zxr() else "creative-ae9.conf"
             self.note.setText(
                 "The driver has it, but PipeWire doesn't list it yet. Driver 0.11.0 adds it "
-                "through its card profile (config/creative-ae9.conf), which the driver's "
+                f"through its card profile (config/{conf}), which the driver's "
                 "packages install: update or reinstall the driver package, then restart "
                 "PipeWire (systemctl --user restart pipewire).")
         else:
@@ -2915,33 +2995,58 @@ class RecordingPage(Page):
 
         self.lay.addStretch()
 
-        # extra inputs: each its own device, recording alongside the mic
-        self.inputs = [
-            InputSection("optical_in", "Optical In (S/PDIF)", "AE-9 Optical In", 1,
-                         "Records alongside the head unit mic, as its own device: pick it in your "
-                         "recording app. S/PDIF can't be resampled, so the sender's rate "
-                         "(44.1–192 kHz) must match the rate it records at. With no signal it "
-                         "records silence (driver 0.11.0; older drivers don't open without one); "
-                         "plugging or pulling the cable restarts the recording once.",
-                         "ae9-optical-in.conf", profile=True),
-            InputSection("what_u_hear", "What U Hear", "AE-9 What U Hear", 2,
-                         "Records what the card plays: games, music, calls, all of it, at "
+        # extra inputs: each its own device, recording alongside the mic.
+        # The ZxR's optical and RCA inputs are the DBpro's, on PCM 3 and 6.
+        zxr = C.is_zxr()
+        if zxr:
+            optical_title = optical_default = "DBpro Optical In"
+            optical_device = 3
+            optical_about = ("The DBpro's TOSLINK input, as its own capture device: pick it in "
+                             "your recording app. It records at 48 kHz; with no signal it records "
+                             "silence.")
+            rear_title = rear_default = "DBpro Rear RCA In"
+            rear_device = 6
+            rear_about = ("The RCA L/R jacks on the DBpro, as its own capture device at 48 kHz. "
+                          "There's no level control yet: the driver's mute switch only gates the "
+                          "input.")
+            wuh_about = ("Records what the card plays: games, music, calls, all of it, at 48 kHz "
+                         "stereo. Handy for streaming or capturing the card's own output. With SBX "
+                         "on you get the effects too; with SBX and the EQ off it's the stream "
+                         "exactly as sent.")
+        else:
+            optical_title, optical_default, optical_device = (
+                "Optical In (S/PDIF)", "AE-9 Optical In", 1)
+            optical_about = ("Records alongside the head unit mic, as its own device: pick it in "
+                             "your recording app. S/PDIF can't be resampled, so the sender's rate "
+                             "(44.1–192 kHz) must match the rate it records at. With no signal it "
+                             "records silence (driver 0.11.0; older drivers don't open without "
+                             "one); plugging or pulling the cable restarts the recording once.")
+            rear_title, rear_default, rear_device = (
+                "Head unit rear RCA", "AE-9 Rear RCA In", 3)
+            rear_about = ("The RCA L/R jacks on the back of the head unit (Creative calls this "
+                          "input Aux). Records alongside the mic, as its own device, at 44.1 to "
+                          "192 kHz. There's no level control yet, and the level is low: about "
+                          "-45 dBFS for a -20 dBFS source.")
+            wuh_about = ("Records what the card plays: games, music, calls, all of it, at "
                          "48 or 96 kHz (96 kHz with driver 0.9.5+). Handy for streaming or "
                          "capturing the card's own output. With SBX on you get the effects too; "
-                         "with SBX and the EQ off it's the stream exactly as sent.",
-                         "ae9-what-u-hear.conf", rate_choice=True, profile=True),
-            InputSection("rear_rca", "Head unit rear RCA", "AE-9 Rear RCA In", 3,
-                         "The RCA L/R jacks on the back of the head unit (Creative calls this "
-                         "input Aux). Records alongside the mic, as its own device, at 44.1 to "
-                         "192 kHz. There's no level control yet, and the level is low: about "
-                         "-45 dBFS for a -20 dBFS source.",
-                         "ae9-rear-rca-in.conf", meter=True, profile=True),
+                         "with SBX and the EQ off it's the stream exactly as sent.")
+        self.inputs = [
+            InputSection("optical_in", optical_title, optical_default, optical_device,
+                         optical_about, "ae9-optical-in.conf", profile=True),
+            InputSection("what_u_hear", "What U Hear", C.for_card("AE-9 What U Hear"), 2,
+                         wuh_about, "ae9-what-u-hear.conf", rate_choice=True, profile=True),
+            InputSection("rear_rca", rear_title, rear_default, rear_device,
+                         rear_about, "ae9-rear-rca-in.conf", meter=True, profile=True),
         ]
         for sec in self.inputs:
             other.addWidget(sec)
-        self.other_none = label("No other inputs on this driver yet: optical in needs v0.8.0 or "
-                                "newer, What U Hear v0.9.0 or newer, the head unit rear RCA "
-                                "v0.10.1 or newer.", "muted", wrap=True)
+        self.other_none = label(
+            "No DBpro inputs found: the optical and RCA inputs appear only when the DBpro is "
+            "connected (a DBpro first connected after the driver loaded needs a driver reload)."
+            if zxr else
+            "No other inputs on this driver yet: optical in needs v0.8.0 or newer, What U Hear "
+            "v0.9.0 or newer, the head unit rear RCA v0.10.1 or newer.", "muted", wrap=True)
         other.addWidget(self.other_none)
         other.addStretch()
         ctx.meter.levels.connect(self._levels)

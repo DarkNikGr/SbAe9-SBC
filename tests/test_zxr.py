@@ -15,6 +15,7 @@ from unittest import mock
 
 import support as S
 from sbae9kit import ae9
+from sbae9kit import mixer as alsa
 from sbcommand import card as C, ctl, encoder, pages, pipewire, profiles, window
 
 
@@ -209,6 +210,159 @@ class ControlMapTest(ZxrCase):
         # read back from the real card: 0.1 dB steps, not the AE-9's whole dB
         self.assertEqual(hw["Classical"][2:5], [6.0, 6.0, 3.1])
         self.assertEqual(hw["Pop"][-1], 6.0)
+
+
+class SpeakerSetupTest(ZxrCase):
+    """Playback → Speaker Setup on the ZxR: the driver's speaker tuning plus
+    the full-range front/rear pair switches."""
+
+    def add_speaker_setup(self, cfg="5.1"):
+        """The ZxR's speaker controls (driver 0.14.0's own ranges)."""
+        m = self.mixer
+
+        def add_int(name, lo, hi, value):
+            m._add(name, value, type=alsa.TYPE_INTEGER, min=lo, max=hi, items=[])
+        m.add_enum(C.SPEAKER_CFG, ["2.0", "2.1", "4.0", "4.1", "5.1"],
+                   ["2.0", "2.1", "4.0", "4.1", "5.1"].index(cfg))
+        m.add_bool(C.BASS_REDIRECT, False)
+        add_int(C.BASS_XOVER, 10, 1000, 90)
+        for ch in C.SPEAKER_CHANNELS:
+            add_int(C.speaker_level(ch), -12, 12, 0)
+            add_int(C.speaker_distance(ch), 0, 500, 0)
+        m.add_bool(C.FULL_RANGE_FRONT, True)
+        m.add_bool(C.FULL_RANGE_REAR, True)
+
+    def setup_tab(self, cfg="5.1", direct=False):
+        self.add_speaker_setup(cfg)
+        if direct:
+            C.set_direct(self.ctx.card, True)
+        pg = self.page(pages.PlaybackPage)
+        pg.show_tab(1)
+        S.process(20)
+        pg.refresh()
+        return pg.setup
+
+    def test_full_range_controls_write_and_follow_changes(self):
+        st = self.setup_tab()
+        self.assertFalse(st.full_range_row.isHidden())
+        self.assertTrue(st.full_front.isVisible())
+        self.assertTrue(st.full_rear.isVisible())
+        self.assertTrue(st.full_front.isChecked())
+        self.assertTrue(st.full_rear.isChecked())
+        self.assertTrue(st.full_front.isEnabled())
+        self.assertIn("Full-Range", st.full_front.toolTip())
+
+        st.full_front.setChecked(False)
+        self.assertFalse(self.card(C.FULL_RANGE_FRONT))
+        self.mixer.external(C.FULL_RANGE_REAR, False)
+        S.process(20)
+        st.refresh()
+        self.assertFalse(st.full_rear.isChecked())
+        self.assertFalse(self.card(C.FULL_RANGE_REAR))
+
+    def test_full_range_is_disabled_without_an_lfe_layout(self):
+        st = self.setup_tab(cfg="2.0")
+        self.assertFalse(st.full_range_row.isHidden())
+        self.assertFalse(st.full_front.isEnabled())
+        self.assertFalse(st.full_rear.isEnabled())
+        self.assertIn("no sub", st.full_front.toolTip())
+
+        self.mixer.external(C.SPEAKER_CFG, "5.1")
+        S.process(20)
+        st.refresh()
+        self.assertTrue(st.full_front.isEnabled())
+        self.assertTrue(st.full_rear.isEnabled())
+
+    def test_full_range_is_disabled_in_direct_mode(self):
+        st = self.setup_tab(cfg="5.1", direct=True)
+        self.assertFalse(st.box.isEnabled())
+        self.assertFalse(st.full_front.isEnabled())
+        self.assertTrue(st.direct_banner.isVisible())
+
+    def test_full_range_widgets_stay_hidden_without_the_controls(self):
+        pg = self.page(pages.PlaybackPage)
+        pg.show_tab(1)
+        S.process(20)
+        pg.refresh()
+        self.assertTrue(pg.setup.full_range_row.isHidden())
+
+
+class DbproInputTest(ZxrCase):
+    """Recording → Other Input: the ZxR's DBpro optical and RCA inputs are
+    PCM 3 and 6, and only exist while the driver sees the daughterboard."""
+
+    @staticmethod
+    def add_input(name, desc, device):
+        props = {"node.name": name, "node.description": desc, "media.class": "Audio/Source",
+                 "api.alsa.path": f"hw:ZxR,{device}", "alsa.id": "ZxR",
+                 "alsa.driver_name": "SB-ZxR", "alsa.card_name": "Sound Blaster ZxR"}
+        S.PW.objects.append({"id": 1200 + device, "type": "PipeWire:Interface:Node",
+                             "info": {"state": "suspended", "props": props, "params": {}}})
+
+    def other(self):
+        self.snapshot()
+        pg = self.page(pages.RecordingPage)
+        pg.show_tab(pg.OTHER_TAB)
+        S.process(20)
+        return pg, {sec.key: sec for sec in pg.inputs}
+
+    def test_dbpro_nodes_are_classified_by_the_zxr_pcms(self):
+        self.add_input("alsa_input.pci-x.optical_in", "DBpro Optical In", 3)
+        self.add_input("alsa_input.pci-x.line_in", "DBpro Rear RCA In", 6)
+        n = pipewire.Nodes(S.PW.objects)
+        self.assertEqual(n.optical_in["name"], "alsa_input.pci-x.optical_in")
+        self.assertEqual(n.rear_rca["name"], "alsa_input.pci-x.line_in")
+        self.assertEqual(ae9.input_kind(n.optical_in["props"]), "optical_in")
+        self.assertEqual(ae9.input_kind(n.rear_rca["props"]), "rear_rca")
+
+    def test_dbpro_inputs_are_named_and_shown(self):
+        S.PCMS.update({3, 6})
+        self.add_input("alsa_input.pci-x.optical_in", "DBpro Optical In", 3)
+        self.add_input("alsa_input.pci-x.line_in", "DBpro Rear RCA In", 6)
+        pg, secs = self.other()
+        self.assertTrue(secs["optical_in"].isVisible())
+        self.assertEqual(secs["optical_in"].name.text(), "DBpro Optical In")
+        self.assertFalse(secs["optical_in"].rate_row.isVisible())   # fixed 48 kHz
+        self.assertTrue(secs["rear_rca"].isVisible())
+        self.assertEqual(secs["rear_rca"].name.text(), "DBpro Rear RCA In")
+        self.assertTrue(secs["rear_rca"].meter_row.isVisible())
+        self.assertFalse(pg.other_none.isVisible())
+
+    def test_dbpro_inputs_hidden_without_the_daughterboard(self):
+        # A stale PipeWire node must not keep the input visible when the
+        # driver has no DBpro PCMs.
+        self.add_input("alsa_input.pci-x.optical_in", "DBpro Optical In", 3)
+        self.add_input("alsa_input.pci-x.line_in", "DBpro Rear RCA In", 6)
+        self.assertFalse(C.has_dbpro())
+        pg, secs = self.other()
+        self.assertFalse(secs["optical_in"].isVisible())
+        self.assertFalse(secs["rear_rca"].isVisible())
+        self.assertTrue(pg.other_none.isVisible())
+        self.assertIn("DBpro", pg.other_none.text())
+
+    def test_dbpro_input_without_a_pipewire_node_is_named(self):
+        S.PCMS.update({6})
+        pg, secs = self.other()
+        self.assertTrue(secs["rear_rca"].isVisible())
+        self.assertEqual(secs["rear_rca"].title, "DBpro Rear RCA In")
+        self.assertEqual(secs["rear_rca"].default_name, "DBpro Rear RCA In")
+        self.assertIn("creative-zxr.conf", secs["rear_rca"].note.text())
+        self.assertFalse(secs["optical_in"].isVisible())
+        self.assertFalse(pg.other_none.isVisible())
+
+    def test_optical_out_controls_follow_the_daughterboard(self):
+        pg = self.page(pages.PlaybackPage)
+        pg.show_tab(2)
+        pg.refresh()
+        self.assertTrue(pg.optical_box.isHidden())
+        self.assertTrue(pg.optical_missing.isVisible())
+        self.assertIn("DBpro", pg.optical_missing.text())
+
+        S.PLAYBACK_PCMS.update({4})          # the DBpro is present now
+        pg.refresh()
+        self.assertFalse(pg.optical_box.isHidden())
+        self.assertEqual(pages.optical_out_name(), "DBpro Optical Out")
+        self.assertIn("DBpro", pages.optical_tip())
 
 
 class ProfileSwitchTest(ZxrCase):
@@ -489,6 +643,7 @@ class UiTest(ZxrCase):
         self.assertTrue(w.vol.btn.isHidden())
 
     def test_playback_tabs_and_controls(self):
+        S.PLAYBACK_PCMS.update({4})          # the DBpro optical out is present
         pg = self.page(pages.PlaybackPage)
         self.assertFalse(pg.tab_bar.buttons[1].isHidden())   # Speaker Setup
         self.assertTrue(pg.filters_box.isHidden())           # DAC filters
@@ -510,6 +665,67 @@ class UiTest(ZxrCase):
         self.assertEqual(C.output_state(card), "headphones")
         self.assertTrue(card.get(C.HP_GAIN))
         self.assertEqual(card.get(C.MASTER), 76)   # a relay, not a gain boost
+
+    def test_600_ohm_is_live_and_only_enabled_on_headphones(self):
+        pg = self.page(pages.PlaybackPage)
+        card = pg.ctx.card
+        C.set_output(card, "headphones")
+        card.set(C.HP_GAIN, 1)
+        pg.refresh()
+        self.assertTrue(pg.hp_gain.isEnabled())
+        self.assertEqual(pg.hp_gain.currentData(), 1)
+        # The driver keeps the relay setting across output changes now: the
+        # app must show the live value, not a remembered one, and disable it.
+        C.set_output(card, "speakers")
+        pg.refresh()
+        self.assertTrue(pg.hp_gain.isVisible())
+        self.assertFalse(pg.hp_gain.isEnabled())
+        self.assertEqual(pg.hp_gain.currentData(), 1)
+        self.assertEqual(card.get(C.HP_GAIN), 1)
+        # A change from elsewhere (a driver reload, a profile, alsamixer) is
+        # picked up on the next refresh.
+        self.mixer.external(C.control_name(C.HP_GAIN), 0)
+        pg._on_pw()
+        self.assertEqual(pg.hp_gain.currentData(), 0)
+        # Direct Stereo is not the ACM headphones output either.
+        C.set_direct(card, True)
+        pg.refresh()
+        self.assertFalse(pg.hp_gain.isEnabled())
+
+    def test_direct_radios_and_bottom_bar_follow_the_live_direct_output(self):
+        pg = self.page(pages.PlaybackPage)
+        card = pg.ctx.card
+        C.set_output(card, "headphones")
+        C.set_direct(card, True)
+        pg.refresh()
+        self.assertTrue(pg.r_hp.isChecked())        # the live Direct pin
+        self.assertFalse(pg.r_spk.isChecked())
+
+        # Something else (the driver, another app) changes the Direct pin.
+        self.mixer.external(C.ZXR_DIRECT_OUTPUT, 1)
+        S.process(20)
+        pg.refresh()
+        self.assertTrue(pg.r_spk.isChecked())
+        self.assertEqual(self.card("Output Select"), 2)   # still Direct Stereo
+
+        # The radio switches the Direct pin without leaving Direct.
+        pg.r_hp.click()
+        S.process(20)
+        self.assertEqual(self.card(C.ZXR_DIRECT_OUTPUT), 0)
+        self.assertEqual(self.card("Output Select"), 2)
+        pg.refresh()
+        self.assertTrue(pg.r_hp.isChecked())
+
+        w = self.window()
+        self.mixer.external(C.ZXR_DIRECT_OUTPUT, 1)
+        w.refresh()
+        self.assertTrue(w.output_switch.right())    # live Direct Output
+        self.assertEqual(self.card("Output Select"), 2)
+        w.output_switch.toggle()
+        w.refresh()
+        self.assertFalse(w.output_switch.right())
+        self.assertEqual(self.card(C.ZXR_DIRECT_OUTPUT), 0)
+        self.assertEqual(self.card("Output Select"), 2)
 
     def test_direct_switch_writes_the_control_and_keeps_two_outputs(self):
         pg = self.page(pages.PlaybackPage)
@@ -570,6 +786,7 @@ class UiTest(ZxrCase):
         self.assertFalse(w.output_switch.right())   # headphones restored
 
     def test_digital_names_the_zxr(self):
+        S.PLAYBACK_PCMS.update({4})
         pg = self.page(pages.PlaybackPage)
         pg.show_tab(2)
         pg.refresh()
