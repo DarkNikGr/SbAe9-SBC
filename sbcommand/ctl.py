@@ -220,6 +220,13 @@ def change(card, settings, cmd, arg, extra=()):
         err = card.write(C.SBX, bool(n))
     elif cmd == "output":
         if C.single_output() and C.direct_on(card):
+            if card.has(C.ZXR_DIRECT_OUTPUT) and arg in ("speakers", "headphones"):
+                err = card.write(C.ZXR_DIRECT_OUTPUT,
+                                 0 if arg == "headphones" else 1)
+                if not err:
+                    settings["last_output"] = arg
+                    C.remember_output(arg)
+                return (not err), ("" if not err else "output: cannot switch Direct output")
             return False, "output: Direct Mode is on; turn it off to choose speakers or headphones"
         if arg == "direct" and C.single_output():
             return False, "output: speakers or headphones (use direct for Direct Mode)"

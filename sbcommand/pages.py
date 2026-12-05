@@ -1123,10 +1123,11 @@ class PlaybackPage(Page):
         direct = C.direct_on(self.card)
         self.spk_cfg.setEnabled(has_cfg and not direct)
         if C.single_output():
-            # The ZxR has no separate Direct switch: Output Select itself is
-            # Direct Stereo, so leave the two outputs alone until Direct is off.
+            # The ZxR's Direct Stereo uses Output Select, but the driver also
+            # has a Direct Output pin: the two radios switch it in Direct.
+            direct_out = self.card.has(C.ZXR_DIRECT_OUTPUT)
             for r in (self.r_spk, self.r_hp):
-                r.setEnabled(not direct)
+                r.setEnabled(not direct or direct_out)
         # In Direct Mode the DSP (and Speaker Config) is bypassed: the stream's
         # channels go straight to the outputs.
         shown = ("5.1" if layout == "surround" else "2.0") if direct else cfg

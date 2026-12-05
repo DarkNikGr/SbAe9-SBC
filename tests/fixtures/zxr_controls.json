@@ -584,5 +584,19 @@
   "writable": true,
   "inactive": false,
   "value": 1
+ },
+ {
+  "name": "Direct Output",
+  "type": 3,
+  "count": 1,
+  "min": 0,
+  "max": 1,
+  "items": [
+   "Headphones",
+   "Speakers"
+  ],
+  "writable": true,
+  "inactive": false,
+  "value": 1
  }
 ]

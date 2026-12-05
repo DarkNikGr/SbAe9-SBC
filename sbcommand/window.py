@@ -208,7 +208,7 @@ class Context(QObject):
                     # come back to.
                     C.remember_output(C.output_state(self.card))
                 self._zxr_output_profile(on)
-            err = C.set_direct(self.card, on)
+            err = C.set_direct(self.card, on, return_to=return_to)
             if on and return_to in ("speakers", "headphones"):
                 # ACP may have moved Output Select during the profile switch;
                 # keep the user's pre-Direct output for the trip back.
@@ -237,6 +237,19 @@ class Context(QObject):
         profile with it (PCM 0 vs PCM 1)."""
         if state == "direct":
             self.set_direct(True)
+        elif C.direct_on(self.card) and self.card.has(C.ZXR_DIRECT_OUTPUT):
+            # Direct has its own output pin; switch it without leaving Direct.
+            err = self.card.write(C.ZXR_DIRECT_OUTPUT,
+                                  0 if state == "headphones" else 1)
+            if not err:
+                C.remember_output(state)
+                self.settings["last_output"] = state
+            else:
+                try:
+                    self.card.get(C.ZXR_DIRECT_OUTPUT)
+                except (OSError, KeyError):
+                    pass
+                self.card.changed.emit(C.ZXR_DIRECT_OUTPUT)
         elif C.single_output():
             # Direct Stereo is the same control: leave it alone while it is on
             # (the output selector is read-only then).

@@ -14,6 +14,9 @@ driver ([SbAe9-Drv](https://github.com/3xHelix/SbAe9-Drv)).
 - ZxR: 600 Ohm is a headphone-load relay, not a gain boost. The control now
   selects Headphones itself and no longer needs Master at -36 dB; a click
   and little level change are normal.
+- ZxR: while Direct Mode is on, the Speakers/Headphones radios use the
+  driver's new `Direct Output` control, so they switch the analog pin
+  without leaving Direct.
 - ZxR: leaving Direct Mode returns to the output selected before it, even
   when the 5.1→stereo profile switch resets Output Select to Speakers. The
   pre-Direct output is stored per card, so the panel's `ctl` and app

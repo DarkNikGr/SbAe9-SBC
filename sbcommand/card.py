@@ -113,6 +113,7 @@ VC_MORPH = "Voice Morphing Capture Enum"
 # The Sound Blaster ZxR (see sbcommand/zxr.py): its names for the controls the
 # app shares with the AE-9/AE-7, and the two controls behind Voice Morphing.
 ZXR_OUTPUT = "Output Select"                       # Headphones / Speakers / Direct Stereo
+ZXR_DIRECT_OUTPUT = "Direct Output"                # Headphones / Speakers while Direct is on
 ZXR_HP_GAIN = "ACM 600 Ohm Gain"                   # boolean, not an enum
 ZXR_VC = "Enable InFX Capture Switch"              # Voice Clarity master
 ZXR_VC_MORPH_SW = "Voice Morphing Capture Switch"
@@ -877,16 +878,21 @@ def direct_on(card, default=True):
     return bool(card.get(DIRECT, True))
 
 
-def set_direct(card, on):
+def set_direct(card, on, return_to=None):
     """Turn Direct Mode on or off; 0, or an errno. The ZxR switches Output
     Select (remembering Speakers/Headphones for when Direct is left)."""
     if card.has(DIRECT):
         return _write_output(card, DIRECT, bool(on))
     if feature("direct_select") and card.has(OUTPUT):
         if on:
-            state = output_state(card)
+            state = return_to if return_to in ("speakers", "headphones") \
+                    else output_state(card)
             remember_output(state)
-            return set_output(card, "direct")
+            err = set_output(card, "direct")
+            if not err and card.has(ZXR_DIRECT_OUTPUT):
+                card.write(ZXR_DIRECT_OUTPUT,
+                           0 if state == "headphones" else 1)
+            return err
         return set_output(card, _last_output[0])
     return errno.ENOENT
 

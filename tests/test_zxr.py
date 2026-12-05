@@ -90,9 +90,11 @@ class ControlMapTest(ZxrCase):
         """The fake fixture is the real card's control set (driver 0.14.0)."""
         card = self.ctx.card
         names = {c.name for c in card.all_controls()}
-        self.assertEqual(len(names), 45)
+        self.assertEqual(len(names), 46)
         self.assertEqual(card.control(C.OUTPUT).items,
                          ["Headphones", "Speakers", "Direct Stereo"])
+        self.assertEqual(card.control(C.ZXR_DIRECT_OUTPUT).items,
+                         ["Headphones", "Speakers"])
         self.assertEqual(card.control(C.MASTER).max, 90)
         self.assertEqual(card.control(C.MASTER).count, 2)
         self.assertEqual(card.control(C.MIC_GAIN).max, 3)
@@ -408,23 +410,27 @@ class CtlTest(ZxrCase):
     def test_direct_and_output(self):
         self.assertEqual(self.ctl("direct", "1")[1]["ok"], True)
         self.assertEqual(self.card("Output Select"), 2)
-        code, out = self.ctl("output", "headphones")
-        self.assertFalse(out["ok"])
-        self.assertIn("Direct Mode is on", out["error"])
+        # Direct has its own output pin; switch it without leaving Direct.
+        code, out = self.ctl("output", "speakers")
+        self.assertTrue(out["ok"])
+        self.assertEqual(self.card("Direct Output"), 1)
         self.assertEqual(self.card("Output Select"), 2)   # still Direct Stereo
         code, st = self.ctl("status")
         self.assertTrue(st["direct"])
-        self.assertEqual(st["output"], "speakers")   # remembered, not Direct Stereo
-        self.assertEqual(self.ctl("direct", "0")[1]["ok"], True)
-        self.assertEqual(self.card("Output Select"), 1)
+        self.assertEqual(st["output"], "speakers")   # live Direct pin
         self.assertEqual(self.ctl("output", "headphones")[1]["ok"], True)
-        self.assertEqual(self.card("Output Select"), 0)
+        self.assertEqual(self.card("Direct Output"), 0)
+        self.assertEqual(self.card("Output Select"), 2)
+        self.assertEqual(self.ctl("direct", "0")[1]["ok"], True)
+        self.assertFalse(self.ctl("status")[1]["direct"])
+        self.assertEqual(self.ctl("output", "speakers")[1]["ok"], True)
+        self.assertEqual(self.card("Output Select"), 1)
         code, out = self.ctl("output", "direct")
         self.assertFalse(out["ok"])
         self.assertIn("speakers or headphones", out["error"])
-        self.assertEqual(self.card("Output Select"), 0)
-        self.assertEqual(self.ctl("output", "toggle")[1]["ok"], True)
         self.assertEqual(self.card("Output Select"), 1)
+        self.assertEqual(self.ctl("output", "headphones")[1]["ok"], True)
+        self.assertEqual(self.card("Output Select"), 0)
 
     def test_rates_are_the_zxr_set(self):
         self.assertTrue(self.ctl("rate", "192000")[1]["ok"])
@@ -516,10 +522,20 @@ class UiTest(ZxrCase):
         self.assertEqual(self.card("Output Select"), 2)
         self.assertTrue(pg.direct.isChecked())
         pg.refresh()
-        self.assertTrue(pg.r_hp.isChecked())      # shows where it comes back to
+        self.assertTrue(pg.r_hp.isChecked())      # shows the live Direct pin
         self.assertFalse(pg.r_spk.isChecked())
-        self.assertFalse(pg.r_spk.isEnabled())    # Direct owns the output
-        self.assertFalse(pg.r_hp.isEnabled())
+        self.assertTrue(pg.r_spk.isEnabled())     # Direct Output can switch
+        self.assertTrue(pg.r_hp.isEnabled())
+        pg.ctx.set_output("speakers")
+        pg.refresh()
+        self.assertTrue(pg.r_spk.isChecked())
+        self.assertEqual(self.card("Direct Output"), 1)
+        self.assertEqual(self.card("Output Select"), 2)   # still Direct
+        pg.ctx.set_output("headphones")
+        pg.refresh()
+        self.assertTrue(pg.r_hp.isChecked())
+        self.assertEqual(self.card("Direct Output"), 0)
+        self.assertEqual(self.card("Output Select"), 2)
 
         pg.direct.setChecked(False)
         self.settle()
