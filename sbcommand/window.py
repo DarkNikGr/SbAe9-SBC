@@ -513,7 +513,7 @@ class PillSwitch(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         if not self.isEnabled():
-            p.setOpacity(0.45)      # read-only (Direct Mode owns the output)
+            p.setOpacity(0.45)      # disabled/read-only
         right = self.right()
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(T.PANEL))
@@ -536,6 +536,12 @@ class OutputSwitch(PillSwitch):
     def __init__(self, card, ctx=None, parent=None):
         super().__init__(card, C.OUTPUT, "headphones", "speaker", output_tip(), parent)
         self.ctx = ctx
+
+    def _on_change(self, name):
+        # Direct Output is the live pin while Output Select is Direct.
+        if name in (self.control, C.control_name(self.control),
+                    C.ZXR_DIRECT_OUTPUT):
+            self.update()
 
     def right(self):
         return C.shown_output(self.card) == "speakers"
@@ -1114,11 +1120,13 @@ class MainWindow(QMainWindow):
         direct = C.direct_on(self.card)
         self.direct_switch.setVisible(C.has_direct(self.card))
         if C.single_output():
-            # One output/sink and no separate output control while Direct
-            # Stereo is on: show the remembered output, but make it read-only.
-            self.output_switch.setEnabled(not direct)
+            # The ZxR has a Direct Output pin, so the switch keeps working
+            # inside Direct; an older driver without it stays read-only.
+            can_switch = self.card.has(C.ZXR_DIRECT_OUTPUT)
+            self.output_switch.setEnabled(not direct or can_switch)
             self.output_switch.setToolTip(
-                "Direct Mode is on: turn it off to change Speakers / Headphones"
+                "Direct Mode: switch the Direct output" if direct and can_switch
+                else "Direct Mode is on: turn it off to change Speakers / Headphones"
                 if direct else output_tip())
         sbx = self.card.get(C.SBX, False)
         if direct:

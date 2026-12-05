@@ -551,10 +551,19 @@ class UiTest(ZxrCase):
         C.set_output(self.ctx.card, "headphones")
         C.set_direct(self.ctx.card, True)
         w.refresh()
-        self.assertFalse(w.output_switch.right())   # remembered headphones
-        self.assertFalse(w.output_switch.isEnabled())   # read-only in Direct Mode
+        self.assertFalse(w.output_switch.right())   # headphones
+        self.assertTrue(w.output_switch.isEnabled())   # Direct Output can switch
         self.assertFalse(w.direct_switch.right())   # Direct on
         self.assertTrue(w.direct_switch.isVisibleTo(w))
+        w.output_switch.toggle()
+        w.refresh()
+        self.assertTrue(w.output_switch.right())    # speakers
+        self.assertEqual(self.card("Direct Output"), 1)
+        self.assertEqual(self.card("Output Select"), 2)   # still Direct
+        w.output_switch.toggle()
+        w.refresh()
+        self.assertFalse(w.output_switch.right())   # headphones
+        self.assertEqual(self.card("Direct Output"), 0)
         C.set_direct(self.ctx.card, False)
         w.refresh()
         self.assertTrue(w.output_switch.isEnabled())
