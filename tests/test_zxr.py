@@ -7,6 +7,7 @@ tests/fixtures/zxr_controls.json with the fake sound tree.
 
 import io
 import json
+import errno
 import os
 import unittest
 from contextlib import redirect_stdout
@@ -164,6 +165,16 @@ class ControlMapTest(ZxrCase):
         card.set_eq_db([12] + [0] * 10)
         self.assertEqual(self.card("EQ Pre-gain Volume"), 120)
         self.assertEqual(card.eq_db()[0], 12)
+
+    def test_failed_output_write_refreshes_from_the_card(self):
+        card = mock.Mock()
+        card.has.return_value = True
+        card.items.return_value = ["Headphones", "Speakers", "Direct Stereo"]
+        card.write.return_value = errno.EBUSY
+        card.get.return_value = 2
+        self.assertEqual(C.set_output(card, "headphones"), errno.EBUSY)
+        card.get.assert_called_with(C.OUTPUT)
+        card.changed.emit.assert_called_once_with(C.OUTPUT)
 
     def test_hp_gain_is_boolean(self):
         card = self.ctx.card

@@ -807,12 +807,32 @@ def output_index(card, state):
     return fallback if fallback < len(items) else None
 
 
+def _write_output(card, name, value):
+    """Write an output/direct control and refresh the UI if it is refused.
+
+    A failed ALSA write produces no change event, so a page that showed the
+    user's pick would keep it while the card stayed on the old output (the
+    ZxR refuses to leave Direct while a >96 kHz stream is open). Read the
+    control back and emit `changed` so every view follows the card.
+    """
+    err = card.write(name, value)
+    if err:
+        try:
+            card.get(name)
+        except (OSError, KeyError):
+            pass
+        changed = getattr(card, "changed", None)
+        if changed is not None:
+            changed.emit(name)
+    return err
+
+
 def set_output(card, state):
     """Pick an output by name; 0, or an errno."""
     idx = output_index(card, state)
     if idx is None:
         return errno.ENOENT
-    return card.write(OUTPUT, idx)
+    return _write_output(card, OUTPUT, idx)
 
 
 # The output to go back to when Direct Stereo is left (the ZxR).
@@ -861,7 +881,7 @@ def set_direct(card, on):
     """Turn Direct Mode on or off; 0, or an errno. The ZxR switches Output
     Select (remembering Speakers/Headphones for when Direct is left)."""
     if card.has(DIRECT):
-        return card.write(DIRECT, bool(on))
+        return _write_output(card, DIRECT, bool(on))
     if feature("direct_select") and card.has(OUTPUT):
         if on:
             state = output_state(card)
