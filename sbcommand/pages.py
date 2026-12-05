@@ -280,7 +280,7 @@ class SbxPage(Page):
         name = name.strip()
         if not ok or not name:
             return None
-        if any(p["name"] == name and p.get("builtin") for p in profiles.BUILTIN):
+        if any(p["name"] == name and p.get("builtin") for p in profiles.all_builtins()):
             QMessageBox.warning(self, title, f"“{name}” is a built-in profile. Pick another name.")
             return None
         return name
@@ -2422,11 +2422,18 @@ class VoiceClarity(QWidget):
     master switch, its effects, Mic EQ, and Voice Morph with a Test button."""
     EFFECTS = [(C.VC_AEC, "Acoustic Echo Cancellation",
                 "Removes the speakers' sound from the mic, so the people you talk to "
-                "don't hear themselves."),
+                "don't hear themselves.", None),
                (C.VC_NR, "Noise Reduction",
                 "Lowers steady background noise (fans, hum). Thins the lows a little, as on "
-                "Windows."),
-               (C.VC_SVM, "Smart Volume", "Evens out the mic level: quiet speech up, loud down.")]
+                "Windows.",
+                (C.VC_NR_VOL, "", "How hard Noise Reduction works: higher takes more of "
+                 "the steady background noise.")),
+               (C.VC_SVM, "Smart Volume", "Evens out the mic level: quiet speech up, loud down.",
+                (C.VC_SVM_VOL, "", "How strongly Smart Volume evens out the mic level.")),
+               (C.VC_FOCUS, "Voice Focus",
+                "Picks up the voice in front of the mic and turns down the sides.",
+                (C.VC_FOCUS_VOL, "°", "The width of the pickup wedge, in degrees: a narrower "
+                 "wedge picks up less around you."))]
 
     def __init__(self, ctx, card):
         super().__init__()
@@ -2454,7 +2461,8 @@ class VoiceClarity(QWidget):
         g.setHorizontalSpacing(12)
         g.setVerticalSpacing(10)
         self.fx = {}
-        for r, (name, title, tip) in enumerate(self.EFFECTS):
+        self.levels = {}
+        for r, (name, title, tip, level) in enumerate(self.EFFECTS):
             sw = ToggleSwitch()
             sw.toggled.connect(lambda on, n=name: self._set(n, on))
             g.addWidget(sw, r, 0)
@@ -2462,6 +2470,25 @@ class VoiceClarity(QWidget):
             t.setToolTip(tip)
             g.addWidget(t, r, 1)
             self.fx[name] = (sw, t)
+            if level:
+                lname, suffix, ltip = level
+                sl = QSlider(Qt.Horizontal)
+                sl.setMinimumWidth(150)
+                sl.setCursor(Qt.PointingHandCursor)
+                sl.setToolTip(ltip)
+                c = self.card.control(lname)
+                if c:
+                    sl.setRange(c.min, c.max)
+                else:
+                    sl.setRange(0, 100)
+                val = label("", "muted")
+                val.setMinimumWidth(44)
+                val.setToolTip(ltip)
+                sl.valueChanged.connect(Throttle(
+                    lambda v, n=lname, s=suffix, w=val: self._level(n, v, s, w), 60))
+                g.addWidget(sl, r, 2)
+                g.addWidget(val, r, 3)
+                self.levels[name] = (sl, val, lname, suffix)
         g.addWidget(label("Mic EQ"), len(self.EFFECTS), 1)
         self.miceq_lbl = g.itemAtPosition(len(self.EFFECTS), 1).widget()
         self.miceq = QComboBox()
@@ -2524,6 +2551,12 @@ class VoiceClarity(QWidget):
             self.card.set(C.MIC_MONITOR, False)
         self.card.set(name, value)
 
+    def _level(self, name, value, suffix, text):
+        """A Voice Clarity effect level: the card's own control (0..100, or the
+        Focus wedge angle in degrees)."""
+        text.setText(f"{value}{suffix}")
+        self.card.set(name, int(value))
+
     def _build_morphs(self, items):
         if items == self._morph_items:
             return
@@ -2557,6 +2590,10 @@ class VoiceClarity(QWidget):
             present = has and self.card.has(name)
             sw.setVisible(present)
             t.setVisible(present)
+        for name, (sl, val, lname, _suffix) in self.levels.items():
+            present = has and self.card.has(lname)
+            sl.setVisible(present)
+            val.setVisible(present)
         for b in self.morphs.buttons():
             b.setVisible(has_morph)
         if not has:
@@ -2575,6 +2612,21 @@ class VoiceClarity(QWidget):
             sw.setCheckedSilently(v)
             sw.setEnabled(on and self.card.has(name))
             t.setEnabled(on)
+        for name, (sl, val, lname, suffix) in self.levels.items():
+            if not self.card.has(lname):
+                continue
+            c = self.card.control(lname)
+            if c and (sl.minimum(), sl.maximum()) != (c.min, c.max):
+                sl.blockSignals(True)
+                sl.setRange(c.min, c.max)
+                sl.blockSignals(False)
+            v = int(self.card.get(lname, sl.value()) or 0)
+            if not sl.isSliderDown():
+                sl.blockSignals(True)
+                sl.setValue(v)
+                sl.blockSignals(False)
+            val.setText(f"{v}{suffix}")
+            sl.setEnabled(on and bool(self.card.get(name, False)))
         items = self.card.items(C.VC_MICEQ)
         if [self.miceq.itemText(k) for k in range(self.miceq.count())] != items:
             self.miceq.clear()

@@ -82,6 +82,7 @@ EQ_PREGAIN = "EQ Pre-gain Volume"
 # done by the DSP, so inactive in Direct Mode. Raw values are the units.
 BASS_REDIRECT = "Bass Redirect Switch"
 BASS_XOVER = "Bass Redirect Crossover"            # Hz, 50..200 in 10s
+FX_BASS_XOVER = "FX Bass Crossover (10 Hz)"       # X-Bass crossover, 1..100 = 10..1000 Hz
 BASS_SUB_BOOST = "Bass Redirect Sub Boost Switch"  # on/off (driver 0.10.1+)
 # Driver 0.10.0 had the boost as a -12..+12 dB int by mistake (Creative's
 # BassManagement_SubwooferBoost is a bool): 0 = off, SUB_BOOST_OLD_ON = on.
@@ -110,7 +111,11 @@ CARD_ANSWERING = "Card Answering"
 VC = "Voice Clarity Capture Switch"
 VC_AEC = "Acoustic Echo Cancellation Capture Switch"
 VC_NR = "Noise Reduction Capture Switch"
+VC_NR_VOL = "Noise Reduction Capture Volume"       # 0..100
 VC_SVM = "Mic Smart Volume Capture Switch"
+VC_SVM_VOL = "Mic Smart Volume Capture Volume"     # 0..100
+VC_FOCUS = "Voice Focus Capture Switch"
+VC_FOCUS_VOL = "Voice Focus Capture Volume"        # wedge angle, 20..180 degrees
 VC_MICEQ = "Mic EQ Capture Enum"
 VC_MORPH = "Voice Morphing Capture Enum"
 
@@ -152,7 +157,8 @@ def vc_in_use(card, change=None):
     if not card.has(VC):
         return False
     change = change or {}
-    return any(bool(change.get(n, card.get(n, 0))) for n in (VC, VC_AEC, VC_NR, VC_SVM, VC_MICEQ, VC_MORPH))
+    return any(bool(change.get(n, card.get(n, 0)))
+               for n in (VC, VC_AEC, VC_NR, VC_SVM, VC_FOCUS, VC_MICEQ, VC_MORPH))
 # where ae9-get-firmware puts Creative's headphone curves (it checks the same);
 # firmware/updates/ first, as the kernel does (Arch installs there: AE-5/AE-7 clash)
 HP_DIRS = ("/etc/firmware", "/lib/firmware/updates", "/usr/lib/firmware/updates",
@@ -733,13 +739,41 @@ class AE9(QObject):
 
     def snapshot(self):
         """Everything an SBX profile stores."""
-        return {
+        snap = {
             "fx": {e: [bool(self.get(fx_switch(e), False)), int(self.get(fx_level(e), 50))] for e in EFFECTS},
             "sv_mode": self.get_item(SV_MODE) or "Normal",
             "eq_on": bool(self.get(EQ_ON, False)),
             "eq_preset": self.get_item(EQ_PRESET),
             "eq": self.eq_db(),
         }
+        mic = {}
+        if self.has(VC):
+            for key, name in (("aec", VC_AEC), ("nr", VC_NR), ("svm", VC_SVM),
+                              ("focus", VC_FOCUS)):
+                if self.has(name):
+                    mic[key] = bool(self.get(name, False))
+            for key, name in (("nr_level", VC_NR_VOL), ("svm_level", VC_SVM_VOL),
+                              ("focus_width", VC_FOCUS_VOL)):
+                if self.has(name):
+                    mic[key] = int(self.get(name, 0) or 0)
+            if self.has(VC_MORPH):
+                mic["morph"] = int(self.get(VC_MORPH, 0) or 0)
+        if mic:
+            snap["mic"] = mic
+        speaker = {}
+        if self.has(BASS_REDIRECT):
+            speaker["bass_redirect"] = bool(self.get(BASS_REDIRECT, False))
+        if self.has(BASS_XOVER):
+            speaker["bass_xover"] = int(self.get(BASS_XOVER, 0) or 0)
+        if self.has(BASS_SUB_BOOST):
+            speaker["sub_boost"] = bool(self.get(BASS_SUB_BOOST, False))
+        elif self.has(BASS_SUB_GAIN_OLD):
+            speaker["sub_boost"] = bool(self.get(BASS_SUB_GAIN_OLD, 0))
+        if speaker:
+            snap["speaker"] = speaker
+        if self.has(FX_BASS_XOVER):
+            snap["xbass_crossover"] = int(self.get(FX_BASS_XOVER, 0) or 0) * 10
+        return snap
 
     def apply(self, profile, include_eq=True):
         for e, (on, lvl) in profile.get("fx", {}).items():
@@ -747,6 +781,30 @@ class AE9(QObject):
             self.set(fx_switch(e), bool(on))
         if profile.get("sv_mode") in self.items(SV_MODE):
             self.set(SV_MODE, profile["sv_mode"])
+        mic = profile.get("mic", {})
+        for key, name in (("aec", VC_AEC), ("nr", VC_NR), ("svm", VC_SVM),
+                          ("focus", VC_FOCUS)):
+            if key in mic and self.has(name):
+                self.set(name, bool(mic[key]))
+        for key, name in (("nr_level", VC_NR_VOL), ("svm_level", VC_SVM_VOL),
+                          ("focus_width", VC_FOCUS_VOL)):
+            if key in mic and self.has(name):
+                self.set(name, int(mic[key]))
+        if "morph" in mic and self.has(VC_MORPH):
+            self.set(VC_MORPH, int(mic["morph"]))
+        speaker = profile.get("speaker", {})
+        if "bass_redirect" in speaker and self.has(BASS_REDIRECT):
+            self.set(BASS_REDIRECT, bool(speaker["bass_redirect"]))
+        if "bass_xover" in speaker and self.has(BASS_XOVER):
+            self.set(BASS_XOVER, int(speaker["bass_xover"]))
+        if "sub_boost" in speaker:
+            if self.has(BASS_SUB_BOOST):
+                self.set(BASS_SUB_BOOST, bool(speaker["sub_boost"]))
+            elif self.has(BASS_SUB_GAIN_OLD):
+                self.set(BASS_SUB_GAIN_OLD,
+                         SUB_BOOST_OLD_ON if speaker["sub_boost"] else 0)
+        if "xbass_crossover" in profile and self.has(FX_BASS_XOVER):
+            self.set(FX_BASS_XOVER, max(1, int(round(profile["xbass_crossover"] / 10))))
         if include_eq and "eq" in profile:
             preset = profile.get("eq_preset")
             if preset in self.items(EQ_PRESET):

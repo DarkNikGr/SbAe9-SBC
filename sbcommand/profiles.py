@@ -13,10 +13,18 @@ from . import card as C
 FLAT = [0] * 11
 
 
-def _p(name, art, author, fx, sv_mode="Normal", eq_on=False, eq_preset="Flat", eq=None):
-    return {"name": name, "art": art, "author": author, "builtin": True,
-            "fx": {k: list(v) for k, v in fx.items()}, "sv_mode": sv_mode,
-            "eq_on": eq_on, "eq_preset": eq_preset, "eq": list(eq or FLAT)}
+def _p(name, art, author, fx, sv_mode="Normal", eq_on=False, eq_preset="Flat", eq=None,
+       mic=None, speaker=None, xbass_crossover=None):
+    p = {"name": name, "art": art, "author": author, "builtin": True,
+         "fx": {k: list(v) for k, v in fx.items()}, "sv_mode": sv_mode,
+         "eq_on": eq_on, "eq_preset": eq_preset, "eq": list(eq or FLAT)}
+    if mic:
+        p["mic"] = dict(mic)
+    if speaker:
+        p["speaker"] = dict(speaker)
+    if xbass_crossover is not None:
+        p["xbass_crossover"] = xbass_crossover
+    return p
 
 
 # Driver's preset tables (0.1 dB -> dB), used to label/draw presets exactly.
@@ -87,9 +95,54 @@ BUILTIN = [
         "Smart Volume": (True, 80), "Dialog Plus": (True, 50)}, sv_mode="Night"),
 ]
 
+# The five profiles Creative ships with the Z-Series control panel, for the
+# ZxR. Every value is from the 2014 CD's Profile/*.xml (version 2.0), including
+# the CrystalVoice and bass-management blocks the app's other built-ins omit.
+# Levels are the panel's 0..1 values as 0..100, EQ bands are dB (pre-gain 0).
+_ZXR_GAME_MIC = {"nr": True, "aec": False, "svm": True, "svm_level": 74,
+                 "focus": False, "focus_width": 30, "morph": 0}
+_ZXR_GAME_SPEAKER = {"bass_redirect": False, "bass_xover": 80, "sub_boost": False}
+
+
+def _game(name, art, fx, eq, mic=None):
+    return _p(name, art, "Creative", fx, eq_on=True, eq_preset="Custom",
+              eq=[0] + list(eq), mic=mic or _ZXR_GAME_MIC,
+              speaker=_ZXR_GAME_SPEAKER, xbass_crossover=80)
+
+
+STOCK_ZXR = [
+    _game("Adventure and Action", "default",
+          {"Surround": (True, 55), "Crystalizer": (True, 40), "Bass": (False, 50),
+           "Smart Volume": (False, 74), "Dialog Plus": (False, 50)},
+          [4, 4, 0, -2, 2, 2, 1, 2, 4, 2]),
+    _game("Driving Simulation", "custom",
+          {"Surround": (True, 20), "Crystalizer": (False, 65), "Bass": (False, 50),
+           "Smart Volume": (False, 74), "Dialog Plus": (True, 35)},
+          [4, 4, 2, -1, 2, 2, 1, 2, 4, 2]),
+    _game("Fatal1ty", "gaming",
+          {"Surround": (True, 10), "Crystalizer": (True, 38), "Bass": (False, 50),
+           "Smart Volume": (True, 80), "Dialog Plus": (False, 50)},
+          [4, 4, -2, 0, 0, 0, 2, 2, 4, 2]),
+    _game("First Person Shooter", "gaming",
+          {"Surround": (True, 30), "Crystalizer": (False, 65), "Bass": (False, 50),
+           "Smart Volume": (True, 60), "Dialog Plus": (False, 50)},
+          [6, 0, -3, -3, 0, 0, 0, 3, 3, 0]),
+    _game("Real Time Strategy", "gaming",
+          {"Surround": (True, 32), "Crystalizer": (True, 50), "Bass": (False, 50),
+           "Smart Volume": (False, 74), "Dialog Plus": (True, 35)},
+          [0, 2, -3, -3, -2, -2, -2, 2, 3, 0]),
+]
+
+
+def all_builtins():
+    """The built-in profiles: Creative's five stock ZxR ones on a ZxR, then
+    this app's own."""
+    return (STOCK_ZXR + BUILTIN) if C.is_zxr() else BUILTIN
+
 
 def all_profiles(settings):
-    return [copy.deepcopy(p) for p in BUILTIN] + [copy.deepcopy(p) for p in settings["profiles"]]
+    return ([copy.deepcopy(p) for p in all_builtins()]
+            + [copy.deepcopy(p) for p in settings["profiles"]])
 
 
 def find(settings, name):
@@ -119,6 +172,20 @@ def matches(profile, snap):
         return False
     if not eq_equal(profile["eq"], snap["eq"]):
         return False
+    # the mic chain and bass management, when the profile stores them
+    # (Creative's stock profiles and any profile saved by this app)
+    for key, val in (profile.get("mic") or {}).items():
+        have = (snap.get("mic") or {}).get(key)
+        if have is not None and have != val:
+            return False
+    for key, val in (profile.get("speaker") or {}).items():
+        have = (snap.get("speaker") or {}).get(key)
+        if have is not None and have != val:
+            return False
+    if "xbass_crossover" in profile:
+        have = snap.get("xbass_crossover")
+        if have is not None and have != profile["xbass_crossover"]:
+            return False
     return True
 
 

@@ -5,6 +5,13 @@ driver ([SbAe9-Drv](https://github.com/3xHelix/SbAe9-Drv)).
 
 ## Unreleased
 
+- ZxR: Voice Clarity now has the Windows panel's Noise Reduction, Smart
+  Volume and Voice Focus effects with their level sliders (Focus is the
+  wedge angle in degrees), not just on/off switches.
+- ZxR: Creative's five stock game profiles (Adventure and Action, Driving
+  Simulation, Fatal1ty, First Person Shooter, Real Time Strategy) are
+  built in, with the panel's effect, EQ, CrystalVoice and bass-management
+  values. Profiles now save and apply the mic chain and bass management too.
 - ZxR: the real Speaker Setup and 5.1 Stream are exposed now that the driver
   has levels, distances, bass redirect, full-range and a 5.1 profile. 5.1
   opens six channels on PCM 0 and AudioMon reports 6 ch.
