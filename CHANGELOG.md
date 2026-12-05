@@ -15,7 +15,9 @@ driver ([SbAe9-Drv](https://github.com/3xHelix/SbAe9-Drv)).
   selects Headphones itself and no longer needs Master at -36 dB; a click
   and little level change are normal.
 - ZxR: leaving Direct Mode returns to the output selected before it, even
-  when the 5.1→stereo profile switch resets Output Select to Speakers.
+  when the 5.1→stereo profile switch resets Output Select to Speakers. The
+  pre-Direct output is stored per card, so the panel's `ctl` and app
+  restarts keep it too.
 - ZxR: the Encoder page now works. AC-3 (or experimental DTS) is encoded on
   the PC and played to the ZxR's PCM 5 passthrough, whose driver marks the
   stream non-audio itself (PCM 4's IEC958 control is left alone). The ZxR's

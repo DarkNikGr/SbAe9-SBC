@@ -42,6 +42,7 @@ class Context(QObject):
         self.settings = config.Settings()
         C.select(self.settings["card"])     # two cards in the machine: the one picked last
         self.card = C.AE9(self)
+        C.remember_output(self.settings["last_output"] or "speakers")
         self.pw = pipewire.Watcher(self)
         self.tone = pipewire.TestTone(self)
         self.monitor = pipewire.MicMonitor(self)
@@ -186,6 +187,8 @@ class Context(QObject):
                 if on:
                     return_to = C.output_state(self.card)
                     C.remember_output(return_to)
+                    if return_to in ("speakers", "headphones"):
+                        self.settings["last_output"] = return_to
                 layout = getattr(n, "stream_layout", None)
                 surround = callable(layout) and layout() == "surround"
                 if on and surround:

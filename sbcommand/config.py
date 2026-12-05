@@ -84,7 +84,7 @@ DEFAULTS = {
 # always were, at the top level, so its file and behaviour don't change; any
 # other card (an AE-7, a second AE-9 "AE9_1") gets its own entry in "cards",
 # starting from the defaults.
-PER_CARD = ("rate_mode", "quantum", "encoder", "encoder_last")
+PER_CARD = ("rate_mode", "quantum", "encoder", "encoder_last", "last_output")
 TOP_LEVEL_CARD = "AE9"
 
 

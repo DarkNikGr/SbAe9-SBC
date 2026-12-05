@@ -206,8 +206,12 @@ def change(card, settings, cmd, arg, extra=()):
         if not C.has_direct(card):
             return False, C.for_card("The AE-9 has no Direct Mode Switch on this driver (DSP mode only).")
         on = bool(n)
+        if not on:
+            C.remember_output(settings["last_output"] or "speakers")
         err = C.set_direct(card, on)
         if not err:
+            if on:
+                settings["last_output"] = C.last_output_state()
             apply_rate(settings, card, pipewire.Nodes(), direct=on)
     elif cmd == "sbx":
         # two stages, as in the app: Direct Mode off (DSP) first, then SBX
