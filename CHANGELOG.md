@@ -14,6 +14,8 @@ driver ([SbAe9-Drv](https://github.com/3xHelix/SbAe9-Drv)).
 - ZxR: 600 Ohm is a headphone-load relay, not a gain boost. The control now
   selects Headphones itself and no longer needs Master at -36 dB; a click
   and little level change are normal.
+- ZxR: leaving Direct Mode returns to the output selected before it, even
+  when the 5.1→stereo profile switch resets Output Select to Speakers.
 - ZxR: the Encoder page now works. AC-3 (or experimental DTS) is encoded on
   the PC and played to the ZxR's PCM 5 passthrough, whose driver marks the
   stream non-audio itself (PCM 4's IEC958 control is left alone). The ZxR's

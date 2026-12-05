@@ -273,6 +273,44 @@ class ProfileSwitchTest(ZxrCase):
             self.assertEqual(self.card("Output Select"), 1)   # speakers came back
         self.assertEqual(switched, [])
 
+    def test_direct_off_returns_to_headphones_across_a_profile_switch(self):
+        class N:
+            def __init__(self):
+                self.current = pipewire.SURROUND_DUPLEX
+                self.sink = None
+            def card_profiles(self):
+                return [pipewire.STEREO_OUT + "+" + pipewire.STEREO_IN,
+                        pipewire.SURROUND_DUPLEX]
+            def card_profile(self):
+                return self.current
+            def can_switch_layout(self):
+                return True
+            def stream_layout(self):
+                return "surround" if "surround-51" in self.current else "stereo"
+            def refresh(self):
+                pass
+
+        n = N()
+        pw = mock.Mock()
+        pw.nodes = n
+        with mock.patch.object(self.ctx, "pw", pw),                 mock.patch.object(self.ctx, "switch_card_profile") as switch:
+            # ACP resets Output Select to Speakers when it recreates the card.
+            def side_effect(nodes, name):
+                n.current = name
+                C.set_output(self.ctx.card, "speakers")
+                return True
+            switch.side_effect = side_effect
+            C.set_output(self.ctx.card, "headphones")
+            self.ctx.set_direct(True)
+            self.settle()
+            self.assertTrue(C.direct_on(self.ctx.card))
+            self.assertEqual(C.last_output_state(), "headphones")
+            self.ctx.set_direct(False)
+            self.settle()
+            self.assertFalse(C.direct_on(self.ctx.card))
+            self.assertEqual(C.output_state(self.ctx.card), "headphones")
+            self.assertEqual(C.last_output_state(), "headphones")
+
     def test_set_output_while_direct_is_read_only(self):
         n = self.Node(self.NAMES[2])        # stereo + optical out
         switched = []

@@ -176,10 +176,16 @@ class Context(QObject):
 
         def run():
             n = self.pw.nodes
+            return_to = None
             if C.is_zxr() and C.single_output():
                 # Direct Stereo is a stereo stream. The ZxR shares one sink,
                 # so a 5.1 profile must move to stereo before Direct starts;
                 # leaving Direct closes the stream first, then restores 5.1.
+                # Remember the output *before* that profile move: ACP may
+                # reset Output Select to Speakers when it recreates the card.
+                if on:
+                    return_to = C.output_state(self.card)
+                    C.remember_output(return_to)
                 layout = getattr(n, "stream_layout", None)
                 surround = callable(layout) and layout() == "surround"
                 if on and surround:
@@ -200,6 +206,10 @@ class Context(QObject):
                     C.remember_output(C.output_state(self.card))
                 self._zxr_output_profile(on)
             err = C.set_direct(self.card, on)
+            if on and return_to in ("speakers", "headphones"):
+                # ACP may have moved Output Select during the profile switch;
+                # keep the user's pre-Direct output for the trip back.
+                C.remember_output(return_to)
             if not on and leave_to:
                 err = C.set_output(self.card, leave_to) or err
             return err
