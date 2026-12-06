@@ -367,6 +367,11 @@ def main(argv):
             elif arg == encoder.FX:
                 ok, msg = False, "encoder: off, ac3, dts (the effects loop is ctl optical fx)"
             else:
+                if arg in encoder.ENCODERS and C.feature("encoder_51", True):
+                    n = pipewire.Nodes()
+                    target = encoder.surround_profile(n)
+                    if target:
+                        pipewire.set_card_profile(n, target)
                 ok, msg = encoder.set_mode(arg)
             print(json.dumps({"ok": ok, "error": msg}))
             return 0 if ok else 1

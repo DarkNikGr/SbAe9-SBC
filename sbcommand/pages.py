@@ -3950,6 +3950,20 @@ class EncoderPage(Page):
             return
         if mode != "off" and self.card.has(C.OPTICAL_MIRROR):
             self.card.set(C.OPTICAL_MIRROR, False)
+        # Windows DDL/DTS is fed by the 5.1 mix; make that automatic.  The
+        # profile switch is paused/resumed by the context (the encoder must
+        # not hold the optical PCM while the profile is rebuilt).
+        if mode in encoder.ENCODERS:
+            n = self.ctx.pw.nodes
+            target = encoder.surround_profile(n)
+            if target:
+                self.status.setText("Switching the card to 5.1…")
+                QApplication.processEvents()
+                if not self.ctx.switch_card_profile(n, target):
+                    self.why.setText("Could not switch the card to the 5.1 profile; "
+                                     "the encoder would send 2.0.")
+                    self.refresh(keep_why=True)
+                    return
         self.status.setText("Starting…" if mode != "off" else "Stopping…")
         QApplication.processEvents()
         ok, msg = encoder.set_mode(mode)
