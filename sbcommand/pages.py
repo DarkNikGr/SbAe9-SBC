@@ -219,6 +219,7 @@ class SbxPage(Page):
         self.menu.addSeparator()
         self.act_rename = self.menu.addAction("Rename…", self.rename)
         self.menu.addAction("Duplicate…", self.duplicate)
+        self.menu.addAction("Match output…", self.match_output)
         self.act_delete = self.menu.addAction("Delete", self.delete)
         self.menu.addSeparator()
         self.menu.addAction("Choose avatar…", self.choose_avatar)
@@ -340,6 +341,24 @@ class SbxPage(Page):
         self.ctx.settings["active_profile"] = new
         self.ctx.profile_changed.emit()
         self.refresh(force=True)
+
+    def match_output(self):
+        p = self._active()
+        if not p:
+            return
+        if p.get("builtin"):
+            QMessageBox.information(self, "Match output",
+                                    "This is a built-in profile. Duplicate it first, then match the output.")
+            return
+        hp = C.shown_output(self.card) == "headphones"
+        this, other = ("headphone", "speaker") if hp else ("speaker", "headphone")
+        if QMessageBox.question(
+                self, "Match output",
+                f"Copy the {this} settings to the {other} output of “{p['name']}”?") != QMessageBox.Yes:
+            return
+        if profiles.match_output(self.ctx.settings, p["name"], hp):
+            self.ctx.profile_changed.emit()
+            self.refresh(force=True)
 
     def delete(self):
         p = self._active()

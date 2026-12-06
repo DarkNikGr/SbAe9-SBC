@@ -44,6 +44,7 @@ class AvatarTest(S.AppTestCase):
         self.assertIn("Choose avatar…", texts)
         self.assertIn("Clear avatar", texts)
         self.assertIn("Duplicate…", texts)
+        self.assertIn("Match output…", texts)
         with mock.patch.object(QFileDialog, "getOpenFileName", return_value=(path, "")):
             pg.choose_avatar()
         name = pg.ctx.settings["active_profile"]
@@ -64,6 +65,21 @@ class AvatarTest(S.AppTestCase):
         found = profiles.find(settings, "My copy")
         self.assertFalse(found["builtin"])
         self.assertEqual(found["avatar"], path)
+
+    def test_match_output_copies_the_current_output(self):
+        settings = config.Settings()
+        settings["profiles"] = [{
+            "name": "P", "builtin": False,
+            "fx": {"Surround": [True, 10]},
+            "fx_hp": {"Surround": [False, 20]},
+        }]
+        self.assertTrue(profiles.match_output(settings, "P", True))
+        p = settings["profiles"][0]
+        self.assertEqual(p["fx"], p["fx_hp"])
+        p["fx"] = {"Surround": [True, 90]}
+        self.assertTrue(profiles.match_output(settings, "P", False))
+        self.assertEqual(p["fx_hp"], p["fx"])
+        self.assertFalse(profiles.match_output(settings, "not there", True))
 
     def test_missing_image_falls_back_to_the_art(self):
         settings = config.Settings()

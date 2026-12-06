@@ -309,6 +309,24 @@ def save_user(settings, name, snap, art="custom"):
     return p
 
 
+def match_output(settings, name, headphones):
+    """Copy the current output's SBX settings to the other output, as the
+    2021 Commander's profile "Match output" does. User profiles only."""
+    for p in settings["profiles"]:
+        if p["name"] != name:
+            continue
+        src = p.get("fx_hp") if headphones else p.get("fx")
+        if not src:
+            return False
+        if headphones:
+            p["fx"] = copy.deepcopy(src)
+        else:
+            p["fx_hp"] = copy.deepcopy(src)
+        settings["profiles"] = list(settings["profiles"])
+        return True
+    return False
+
+
 def duplicate(settings, name, new_name):
     """Copy a profile (built-in or user) into a new user profile."""
     src = find(settings, name)
