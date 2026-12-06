@@ -733,6 +733,26 @@ class EncoderAutoProfileTest(ZxrCase):
         self.assertTrue(out["ok"])
         self.assertEqual(S.PW.profile(), S.STEREO)
 
+    def test_direct_stereo_skips_the_switch_and_encodes_2_0(self):
+        self.mixer.external(C.ZXR_OUTPUT, 2)           # Direct Stereo
+        pg = self.page()
+        self.assertIsNone(encoder.surround_profile(pipewire.Nodes(), direct=True))
+        pg.group.button(1).click()                    # AC-3
+        self.assertEqual(S.PW.profile(), S.STEREO)    # 6 ch would kill the sink
+        self.assertTrue(S.ENCODER["active"])
+        self.assertIn("(stereo)", pg.status.text())
+        self.assertIn("Direct Mode", pg.why.text())
+        self.assertFalse(pg.surround_row.isVisible())
+        self.assertIsNone(self.ctx.settings["encoder_profile"])
+
+    def test_ctl_direct_stereo_also_skips_the_switch(self):
+        self.mixer.external(C.ZXR_OUTPUT, 2)           # Direct Stereo
+        code, out = self.ctl("encoder", "ac3")
+        self.assertEqual(code, 0)
+        self.assertTrue(out["ok"])
+        self.assertEqual(S.PW.profile(), S.STEREO)
+        self.assertIsNone(self.ctx.settings["encoder_profile"])
+
     def test_missing_ffmpeg_does_not_switch_the_profile(self):
         S.ENCODER["ffmpeg"] = {"ac3"}                 # no DTS encoder
         pg = self.page()

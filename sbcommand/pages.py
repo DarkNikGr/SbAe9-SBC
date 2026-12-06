@@ -4182,10 +4182,11 @@ class EncoderPage(Page):
         if mode != "off" and self.card.has(C.OPTICAL_MIRROR):
             self.card.set(C.OPTICAL_MIRROR, False)
         # Windows DDL/DTS is fed by the 5.1 mix; the ZxR switches to it
-        # automatically (the AE-9 does not). The switch goes through the
-        # applier, which pauses the encoder around the rebuild.
+        # automatically (the AE-9 does not). Direct Stereo stays 2 ch: the
+        # driver refuses 6 ch there, so just encode 2.0. The switch goes
+        # through the applier, which pauses the encoder around the rebuild.
         if mode in encoder.ENCODERS and C.is_zxr():
-            target = encoder.surround_profile(n)
+            target = encoder.surround_profile(n, direct=C.direct_on(self.card))
             if target:
                 encoder.remember_profile(n.card_profile(), target)
                 self.status.setText("Switching the card to 5.1…")
@@ -4215,7 +4216,7 @@ class EncoderPage(Page):
 
     def _to_surround(self):
         n = self.ctx.pw.nodes
-        target = encoder.surround_profile(n)
+        target = encoder.surround_profile(n, direct=C.is_zxr() and C.direct_on(self.card))
         if target and self.ctx.set_stream_layout(True):
             self.status.setText("Switching the card to 5.1…")
 
@@ -4248,7 +4249,8 @@ class EncoderPage(Page):
             self.radios[m].setToolTip(why)
         running = mode != "off" and encoder.active()
         src, ch = encoder.source(n)
-        to_51 = encoder.surround_profile(n)
+        direct = C.is_zxr() and C.direct_on(self.card)
+        to_51 = encoder.surround_profile(n, direct=direct)
         if mode == "off" and self.ctx.settings["encoder"] == encoder.FX:
             self.status.setText("Off — optical plays the main output with effects "
                                 "(Playback > Digital)")
@@ -4267,7 +4269,10 @@ class EncoderPage(Page):
             if mode != "off" and not running and not shown:
                 shown = f"See journalctl --user -u {encoder.UNIT} for why it stopped."
             if not shown and running and ch == 2:
-                if not C.feature("encoder_51", True):
+                if direct and C.is_zxr():
+                    shown = ("Direct Mode is stereo, so the encoder sends 2.0; turn Direct "
+                             "Mode off to send 5.1.")
+                elif not C.feature("encoder_51", True):
                     shown = ("The ZxR's What U Hear is stereo, so the encoder sends 2.0. "
                              "For 5.1, use ae9-optical-passthrough with an AC-3/DTS file.")
                 else:

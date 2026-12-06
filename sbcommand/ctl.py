@@ -381,10 +381,11 @@ def main(argv):
             elif arg == encoder.FX:
                 ok, msg = False, "encoder: off, ac3, dts (the effects loop is ctl optical fx)"
             else:
-                # Only the ZxR switches to 5.1 automatically. Check ffmpeg
+                # Only the ZxR switches to 5.1 automatically, and never in
+                # Direct Stereo (the driver refuses 6 ch there). Check ffmpeg
                 # first, then pause the encoder before rebuilding the profile.
                 if (arg in encoder.ENCODERS and C.is_zxr()
-                        and not encoder.missing(arg)):
+                        and not C.direct_on(card) and not encoder.missing(arg)):
                     n = pipewire.Nodes()
                     target = encoder.surround_profile(n)
                     if target:

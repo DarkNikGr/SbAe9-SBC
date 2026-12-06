@@ -196,11 +196,13 @@ def source(nodes):
     return nodes.what_u_hear, 2
 
 
-def surround_profile(nodes):
+def surround_profile(nodes, direct=False):
     """The card profile that gives 5.1 What U Hear, when the card is on another
     one that could switch to it; else None. Both the AE-9 and the ZxR have
-    a 6-channel What U Hear mapping in their 5.1 profile."""
-    if not C.feature("encoder_51", True):
+    a 6-channel What U Hear mapping in their 5.1 profile. `direct`: don't
+    offer it, because Direct Stereo is 2 ch and the ZxR's driver refuses a
+    6-channel stream there."""
+    if direct or not C.feature("encoder_51", True):
         return None
     cur = nodes.card_profile() or ""
     if nodes.what_u_hear_51 or cur == pipewire.SURROUND_DUPLEX:
