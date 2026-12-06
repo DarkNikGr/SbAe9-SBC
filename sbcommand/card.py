@@ -125,6 +125,69 @@ VC_FOCUS_VOL = "Voice Focus Capture Volume"        # wedge angle, 20..180 degree
 VC_MICEQ = "Mic EQ Capture Enum"
 VC_MORPH = "Voice Morphing Capture Enum"
 
+# Wave 6 (ZxR): the driver's 8-band microphone EQ and per-speaker polarity
+# invert. The driver exposes them only when its DSP knows the commands, so
+# the pages show them only then (card.has / mic_eq_bands / has_polarity).
+# Mic EQ: 0x95/13 enable, 0x95/14..1b band gains, 0x95/1c..23 frequencies,
+# 0x95/24..2b widths. The names are the ones finding 13 proposes; the mixer
+# scan below also accepts a driver that numbers the bands from 1 or spells
+# "Centre".
+MIC_EQ_SW = "Mic EQ Capture Switch"
+MIC_EQ_BAND_COUNT = 8
+_MIC_EQ_BAND_RE = re.compile(r"^Mic EQ Band\s+(\d+)\s+(.+)$")
+
+
+def mic_eq_band(band, kind="gain"):
+    """The driver's name for a Mic EQ band control (the finding's 0-based
+    numbering). `kind`: "gain", "freq" or "width"."""
+    if kind == "gain":
+        return f"Mic EQ Band {band} Capture Volume"
+    if kind == "freq":
+        return f"Mic EQ Band {band} Center Frequency"
+    return f"Mic EQ Band {band} Width"
+
+
+def mic_eq_bands(card):
+    """The Mic EQ bands the driver exposes: [(number, gain, freq, width)].
+
+    Detected from the mixer's names, so a driver that numbers the bands from
+    1 or spells "Centre" works too. A band without a gain is skipped: an EQ
+    band needs its level. `freq` / `width` are None when the driver has no
+    such control."""
+    found = {}
+    for c in card.all_controls():
+        m = _MIC_EQ_BAND_RE.match(c.name)
+        if not m:
+            continue
+        what = m.group(2).strip().lower()
+        if "capture volume" in what or what == "volume":
+            kind = "gain"
+        elif "frequency" in what or what in ("freq", "centre frequency"):
+            kind = "freq"
+        elif what == "width":
+            kind = "width"
+        else:
+            continue
+        found.setdefault(int(m.group(1)), {})[kind] = c.name
+    return [(n, d.get("gain"), d.get("freq"), d.get("width"))
+            for n, d in sorted(found.items()) if d.get("gain")]
+
+
+def has_mic_eq(card):
+    """The driver has the wave-6 Mic EQ (a switch or at least one band)."""
+    return bool(card.has(MIC_EQ_SW) or mic_eq_bands(card))
+
+
+def speaker_polarity(ch):
+    """The driver's per-speaker polarity invert switch (wave 6):
+    "Speaker Polarity Invert Front L Switch", ... ."""
+    return f"Speaker Polarity Invert {ch} Switch"
+
+
+def has_polarity(card):
+    """The driver has per-speaker polarity invert (some of the six)."""
+    return any(card.has(speaker_polarity(ch)) for ch in SPEAKER_CHANNELS)
+
 # The Sound Blaster ZxR (see sbcommand/zxr.py): its names for the controls the
 # app shares with the AE-9/AE-7, and the two controls behind Voice Morphing.
 ZXR_OUTPUT = "Output Select"                       # Headphones / Speakers / Direct Stereo
@@ -164,7 +227,8 @@ def vc_in_use(card, change=None):
         return False
     change = change or {}
     return any(bool(change.get(n, card.get(n, 0)))
-               for n in (VC, VC_AEC, VC_NR, VC_SVM, VC_FOCUS, VC_MICEQ, VC_MORPH))
+               for n in (VC, VC_AEC, VC_NR, VC_SVM, VC_FOCUS, VC_MICEQ, VC_MORPH,
+                         MIC_EQ_SW))
 # where ae9-get-firmware puts Creative's headphone curves (it checks the same);
 # firmware/updates/ first, as the kernel does (Arch installs there: AE-5/AE-7 clash)
 HP_DIRS = ("/etc/firmware", "/lib/firmware/updates", "/usr/lib/firmware/updates",

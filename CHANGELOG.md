@@ -5,6 +5,16 @@ driver ([SbAe9-Drv](https://github.com/3xHelix/SbAe9-Drv)).
 
 ## Unreleased
 
+- ZxR: Voice Clarity has the driver's 8-band Mic EQ when it exposes it: an
+  enable switch, eight gain sliders, and each band's centre frequency and
+  width when the driver has those controls. On a driver without them the
+  section stays hidden, and the AE-9's preset enum is unchanged.
+- ZxR: Speaker Setup has the driver's six per-speaker polarity invert
+  switches (Front L/R, Center, Subwoofer, Rear L/R), shown only when the
+  driver exposes them. They flip a speaker's phase by 180° and are greyed
+  outside the current Speaker Config; the block is off in Direct Mode.
+- ZxR: the centre-channel position enum is not shown: the driver does not
+  expose it, because the Above/Below encoding for `0x96/0x20` is unproven.
 - ZxR: Voice Clarity now has the Windows panel's Noise Reduction, Smart
   Volume and Voice Focus effects with their level sliders (Focus is the
   wedge angle in degrees), not just on/off switches.

@@ -1989,6 +1989,16 @@ VOICE_CLARITY_TIP = (
     "Voice Clarity recordings until "
     "the PC is fully powered off, or after a 25 s suspend (sudo rtcwake -m mem -s 25), which "
     "also cuts the card's power.")
+MIC_EQ_TIP = (
+    "Creative's 8-band microphone EQ, done in the card's DSP. Each band is a "
+    "peaking filter: Gain sets how much that band is raised or cut, Frequency "
+    "moves its centre, and Width sets how far around the centre it reaches "
+    "(in the driver's own width unit).\n\n"
+    "Frequency and Width appear only when the driver exposes them; otherwise "
+    "the eight gain sliders are the whole EQ. The bands are independent of the "
+    "Voice Clarity effects: turning Mic EQ off leaves the bands set for later.\n\n"
+    "Changes apply when a recording starts, or at once on a 48 kHz recording "
+    "already running.")
 HP_VIRT_TIP = (
     "Creative's headphone virtualization (Virtual 7.1): with Headphones and Direct Mode "
     "off, the DSP runs in headphone mode and SBX Surround places the sound around you; "
@@ -2134,6 +2144,12 @@ FULL_RANGE_TIP = (
     "the subwoofer (with Bass Redirect on).\n\n"
     "It only applies to layouts with a sub (2.1, 4.1 and 5.1); 2.0 and 4.0 have no LFE "
     "channel to redirect to. The DSP does it, so it works with Direct Mode off.")
+POLARITY_TIP = (
+    "Invert Speaker Polarity flips a speaker's + and − (its phase by 180°). Use it when a "
+    "speaker is wired backwards, or when its sound cancels another speaker's; leave it off "
+    "for normally wired speakers.\n\n"
+    "Each switch is one speaker: Front Left, Front Right, Center, Subwoofer, Rear Left and "
+    "Rear Right. The DSP does it, so it works with Direct Mode off (SBX on or off).")
 SPEAKER_EQ_TIP = (
     "Enables the driver's Speaker EQ bypass bit only. This is not a preset or a "
     "\"Fine-tuned for\" speaker-type picker: Creative's Windows curves are not in the "
@@ -2261,6 +2277,31 @@ class SpeakerSetup(QWidget):
         er.addStretch()
         bl.addWidget(self.speaker_eq_row)
         self.speaker_eq_row.setVisible(False)
+
+        # per-speaker polarity invert (wave 6): six switches, one per speaker
+        self.polarity_row = QWidget()
+        pv = QVBoxLayout(self.polarity_row)
+        pv.setContentsMargins(0, 0, 0, 0)
+        pv.setSpacing(6)
+        ph = QHBoxLayout()
+        ph.addWidget(label("Invert Speaker Polarity", "sectionTitle"))
+        ph.addWidget(info_button(POLARITY_TIP))
+        ph.addStretch()
+        pv.addLayout(ph)
+        pg = QGridLayout()
+        pg.setHorizontalSpacing(16)
+        pg.setVerticalSpacing(6)
+        self.polarity = {}
+        for i, ch in enumerate(C.SPEAKER_CHANNELS):
+            box = QCheckBox(CHANNEL_LABELS[ch])
+            box.setToolTip(POLARITY_TIP)
+            box.toggled.connect(
+                lambda on, ch=ch: self.card.set(C.speaker_polarity(ch), on))
+            pg.addWidget(box, i // 3, i % 3)
+            self.polarity[ch] = box
+        pv.addLayout(pg)
+        bl.addWidget(self.polarity_row)
+        self.polarity_row.setVisible(False)
 
         # calibration
         bl.addSpacing(8)
@@ -2433,6 +2474,19 @@ class SpeakerSetup(QWidget):
                                        SPEAKER_EQ_TIP + "\n\nIt is used with Direct Mode off.")
 
         used = CONFIG_CHANNELS.get(cfg, C.SPEAKER_CHANNELS)
+        # per-speaker polarity invert: only the speakers the driver exposes
+        pol = {ch: C.speaker_polarity(ch) for ch in C.SPEAKER_CHANNELS
+               if card.has(C.speaker_polarity(ch))}
+        self.polarity_row.setVisible(C.has_polarity(card))
+        for ch, box in self.polarity.items():
+            present = ch in pol
+            box.setVisible(present)
+            box.setEnabled(ch in used)
+            box.blockSignals(True)
+            box.setChecked(bool(card.get(pol[ch], False)) if present else False)
+            box.blockSignals(False)
+            box.setToolTip(POLARITY_TIP if ch in used else
+                           POLARITY_TIP + f"\n\nNot in your {cfg} Speaker Config.")
         for ch, (name, lvl, lvl_val, dist, delay) in self.rows.items():
             present = card.has(C.speaker_level(ch))
             for w in (name, lvl, lvl_val, dist, delay):
@@ -2544,6 +2598,35 @@ class VoiceClarity(QWidget):
         g.addWidget(self.miceq, len(self.EFFECTS), 2)
         g.setColumnStretch(3, 1)
         lay.addLayout(g)
+
+        # Wave 6: the driver's 8-band Mic EQ (enable, band gain, and the
+        # frequency and width only when the driver exposes them). The old
+        # "Mic EQ Capture Enum" above stays for the AE-9's preset picker.
+        self.mic_eq_box = QWidget()
+        me = QVBoxLayout(self.mic_eq_box)
+        me.setContentsMargins(0, 0, 0, 0)
+        me.setSpacing(6)
+        mh = QHBoxLayout()
+        mh.addWidget(label("Mic EQ", "subTitle"))
+        self.mic_eq_sw = ToggleSwitch()
+        self.mic_eq_sw.toggled.connect(lambda on: self._set(C.MIC_EQ_SW, on))
+        mh.addSpacing(10)
+        mh.addWidget(self.mic_eq_sw)
+        mh.addWidget(info_button(MIC_EQ_TIP))
+        mh.addStretch()
+        me.addLayout(mh)
+        self.mic_eq_grid = QGridLayout()
+        self.mic_eq_grid.setHorizontalSpacing(12)
+        self.mic_eq_grid.setVerticalSpacing(6)
+        self.mic_eq_grid_box = QWidget()
+        self.mic_eq_grid_box.setLayout(self.mic_eq_grid)
+        me.addWidget(self.mic_eq_grid_box)
+        self.mic_eq_rows = {}          # band -> (slider, value, freq spin, width spin,
+                                       #          gain name, freq name, width name)
+        self._mic_eq_key = None
+        lay.addWidget(self.mic_eq_box)
+        self.mic_eq_box.setVisible(False)
+
         self.note = label("", "hint", wrap=True)
         lay.addWidget(self.note)
 
@@ -2623,11 +2706,105 @@ class VoiceClarity(QWidget):
             self.morphs.addButton(b, i)
             self.morph_grid.addWidget(b, i // 6, i % 6)
 
+    def _band_gain_text(self, name, value):
+        """A Mic EQ band's gain: the driver's tenths-of-a-dB control as dB
+        (-12.0 .. +12.0), a plain dB range as integer dB, else raw."""
+        c = self.card.control(name)
+        if c and c.min <= -60 and c.max >= 60 and c.min % 10 == 0 and c.max % 10 == 0:
+            db = value / 10
+            return f"{db:+.1f} dB" if db else "0.0 dB"
+        if c and -48 <= c.min < 0 and c.max <= 48:
+            return db_text(value)
+        return str(value)
+
+    def _build_mic_eq(self, bands):
+        """Build the rows for the bands the driver exposes (only when the set
+        of controls changes). A band's frequency and width are optional."""
+        key = [(n, g, f, w) for n, g, f, w in bands]
+        if key == self._mic_eq_key:
+            return
+        self._mic_eq_key = key
+        while self.mic_eq_grid.count():
+            item = self.mic_eq_grid.takeAt(0)
+            w = item.widget()
+            if w:
+                w.deleteLater()
+        self.mic_eq_rows = {}
+        if not bands:
+            return
+        has_freq = any(f for _n, _g, f, _w in bands)
+        has_width = any(w for _n, _g, _f, w in bands)
+        self.mic_eq_grid.addWidget(label("Band", "muted"), 0, 0)
+        self.mic_eq_grid.addWidget(label("Gain", "muted"), 0, 1, 1, 2)
+        if has_freq:
+            self.mic_eq_grid.addWidget(label("Frequency", "muted"), 0, 3)
+        if has_width:
+            self.mic_eq_grid.addWidget(label("Width", "muted"), 0, 4)
+        for r, (num, gain, freq, width) in enumerate(bands, 1):
+            self.mic_eq_grid.addWidget(label(f"Band {r}", "muted"), r, 0)
+            c = self.card.control(gain)
+            sl = QSlider(Qt.Horizontal)
+            sl.setMinimumWidth(150)
+            sl.setToolTip(MIC_EQ_TIP)
+            if c:
+                sl.setRange(c.min, c.max)
+            else:
+                sl.setRange(-12, 12)
+            val = label("", "muted")
+            val.setMinimumWidth(48)
+            val.setToolTip(MIC_EQ_TIP)
+            sl.valueChanged.connect(Throttle(
+                lambda v, n=gain, t=val: (t.setText(self._band_gain_text(n, v)),
+                                          self.card.set(n, int(v))), 60))
+            self.mic_eq_grid.addWidget(sl, r, 1)
+            self.mic_eq_grid.addWidget(val, r, 2)
+            fs = ws = None
+            if freq:
+                fc = self.card.control(freq)
+                fs = QSpinBox()
+                fs.setRange(fc.min, fc.max)
+                fs.setSingleStep(10)
+                fs.setSuffix(" Hz")
+                fs.setKeyboardTracking(False)
+                fs.setMinimumWidth(100)
+                fs.setToolTip("The band's centre frequency, in Hz.")
+                fs.valueChanged.connect(lambda v, n=freq: self.card.set(n, int(v)))
+                self.mic_eq_grid.addWidget(fs, r, 3)
+            if width:
+                wc = self.card.control(width)
+                ws = QSpinBox()
+                ws.setRange(wc.min, wc.max)
+                ws.setKeyboardTracking(False)
+                ws.setMinimumWidth(70)
+                ws.setToolTip("How far around the centre the band reaches, in the "
+                              "driver's width unit.")
+                ws.valueChanged.connect(lambda v, n=width: self.card.set(n, int(v)))
+                self.mic_eq_grid.addWidget(ws, r, 4)
+            self.mic_eq_rows[num] = (sl, val, fs, ws, gain, freq, width)
+        self.mic_eq_grid.setColumnStretch(1, 1)
+
+    @staticmethod
+    def _show_spin(spin, value):
+        """Set a spin box without writing it back (it may be being edited)."""
+        if spin is None or spin.hasFocus():
+            return
+        spin.blockSignals(True)
+        spin.setValue(value)
+        spin.blockSignals(False)
+
     def refresh(self):
         has = self.card.has(C.VC)
         self.missing.setVisible(not has)
         has_miceq = has and self.card.has(C.VC_MICEQ)
         has_morph = has and self.card.has(C.VC_MORPH)
+        bands = C.mic_eq_bands(self.card) if has else []
+        has_me_sw = has and self.card.has(C.MIC_EQ_SW)
+        has_me = has and C.has_mic_eq(self.card)
+        if has_me:
+            self._build_mic_eq(bands)
+        self.mic_eq_box.setVisible(has_me)
+        self.mic_eq_sw.setVisible(has_me_sw)
+        self.mic_eq_grid_box.setVisible(has_me and bool(bands))
         self.master.setVisible(has)
         self.miceq.setVisible(has_miceq)
         self.miceq_lbl.setVisible(has_miceq)
@@ -2674,6 +2851,31 @@ class VoiceClarity(QWidget):
                 sl.blockSignals(False)
             val.setText(f"{v}{suffix}")
             sl.setEnabled(on and bool(self.card.get(name, False)))
+        eq_on = bool(self.card.get(C.MIC_EQ_SW, False)) if has_me_sw else True
+        if has_me_sw:
+            self.mic_eq_sw.setCheckedSilently(eq_on)
+            self.mic_eq_sw.setEnabled(on)
+        any_fx = any_fx or (has_me and eq_on)
+        for num, (sl, val, fs, ws, gain, freq, width) in self.mic_eq_rows.items():
+            c = self.card.control(gain)
+            if c and (sl.minimum(), sl.maximum()) != (c.min, c.max):
+                sl.blockSignals(True)
+                sl.setRange(c.min, c.max)
+                sl.blockSignals(False)
+            v = int(self.card.get(gain, sl.value()) or 0)
+            if not sl.isSliderDown():
+                sl.blockSignals(True)
+                sl.setValue(v)
+                sl.blockSignals(False)
+            val.setText(self._band_gain_text(gain, v))
+            if fs:
+                self._show_spin(fs, int(self.card.get(freq, fs.value()) or 0))
+            if ws:
+                self._show_spin(ws, int(self.card.get(width, ws.value()) or 0))
+            live = on and eq_on
+            for w in (sl, val, fs, ws):
+                if w:
+                    w.setEnabled(live)
         items = self.card.items(C.VC_MICEQ)
         if [self.miceq.itemText(k) for k in range(self.miceq.count())] != items:
             self.miceq.clear()
