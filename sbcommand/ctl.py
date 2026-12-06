@@ -9,6 +9,7 @@ the app, if it's open, sees them as changes made elsewhere.
   sbae9-sbc ctl direct 0|1             Direct Mode off (DSP) / on
   sbae9-sbc ctl sbx 0|1
   sbae9-sbc ctl output speakers|headphones
+  sbae9-sbc ctl scout 0|1              Scout Mode off / on (DSP mode)
   sbae9-sbc ctl rate 0|<Hz>            0 = automatic
   sbae9-sbc ctl depth <index>          an item of "PCM Bit Depth"
   sbae9-sbc ctl quantum 0|<frames>     8 to 8192; 0 = PipeWire decides
@@ -18,7 +19,8 @@ the app, if it's open, sees them as changes made elsewhere.
   sbae9-sbc ctl optical own|mirror|fx|ac3|dts
                                        what optical out plays (fx: main output with effects)
 
-  direct, sbx and output also take "toggle" (the keyboard shortcuts use it).
+  direct, sbx, output and scout also take "toggle" (the keyboard shortcuts
+  use it).
   --notify shows the result as a desktop notification too.
 
 Every command prints one JSON object; changes print {"ok": ..., "error": ...}.
@@ -218,6 +220,12 @@ def change(card, settings, cmd, arg, extra=()):
         if C.direct_on(card) or card.inactive(C.SBX):
             return False, "SBX works with Direct Mode off: switch to DSP first."
         err = card.write(C.SBX, bool(n))
+    elif cmd == "scout":
+        if not card.has(C.SCOUT):
+            return False, "This driver has no Scout Mode control."
+        if C.direct_on(card):
+            return False, "Scout Mode works with Direct Mode off: switch to DSP first."
+        err = card.write(C.SCOUT, bool(n))
     elif cmd == "output":
         if C.single_output() and C.direct_on(card):
             if card.has(C.ZXR_DIRECT_OUTPUT) and arg in ("speakers", "headphones"):
@@ -297,7 +305,7 @@ def change(card, settings, cmd, arg, extra=()):
     return (True, "") if not err else (False, f"{cmd}: {errno.errorcode.get(err, err)}")
 
 
-TOGGLES = ("direct", "sbx", "output")
+TOGGLES = ("direct", "sbx", "output", "scout")
 
 
 def toggled_arg(card, cmd):
@@ -306,6 +314,8 @@ def toggled_arg(card, cmd):
         return "0" if C.direct_on(card) else "1"
     if cmd == "sbx":
         return "0" if card.get(C.SBX, False) else "1"
+    if cmd == "scout":
+        return "0" if card.get(C.SCOUT, False) else "1"
     state = C.output_state(card)
     if state == "direct":
         state = C.last_output_state()
@@ -320,6 +330,8 @@ def state_text(card, cmd):
         return "SBX on" if card.get(C.SBX, False) else "SBX off"
     if cmd == "output":
         return "Headphones" if C.shown_output(card) == "headphones" else "Speakers"
+    if cmd == "scout":
+        return "Scout Mode on" if card.get(C.SCOUT, False) else "Scout Mode off"
     return "Done"
 
 

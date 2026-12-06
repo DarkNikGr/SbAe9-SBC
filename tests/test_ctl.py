@@ -116,6 +116,22 @@ class CtlTest(S.AppTestCase):
         code, out = self.ctl("sbx", "toggle")          # two stages: not in Direct Mode
         self.assertFalse(out["ok"])
 
+    def test_scout_toggles_and_needs_dsp_mode(self):
+        self.mixer.external(C.DIRECT, False)
+        self.mixer.external(C.SCOUT, False)
+        code, out = self.ctl("scout", "toggle")
+        self.assertEqual(code, 0)
+        self.assertTrue(out["ok"])
+        self.assertTrue(self.card(C.SCOUT))
+        code, out = self.ctl("scout", "toggle")
+        self.assertTrue(out["ok"])
+        self.assertFalse(self.card(C.SCOUT))
+
+        self.mixer.external(C.DIRECT, True)
+        code, out = self.ctl("scout", "toggle")
+        self.assertEqual(code, 1)
+        self.assertIn("Direct Mode off", out["error"])
+
     def test_notify_says_how_it_left_things(self):
         said = []
         with mock.patch.object(ctl, "notify", lambda text, error=False: said.append((text, error))):

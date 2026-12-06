@@ -74,6 +74,8 @@ DEFAULTS = {
     "dts_neopc": False,      # DTS Connect: upmix stereo to 5.1 (DTS Neo:PC)
     "dts_mode": "cinema",    # DTS Neo:PC mode: "cinema" or "music"
     "dts_width": 50,         # DTS Neo:PC wide/narrow, 0..100
+    "scout_hotkey": "Ctrl+Alt+S",   # Scout Mode's global shortcut (Qt portable text)
+    "scout_hotkey_enabled": False,  # off: nothing is written to the desktop's keybindings
     "dsp_louder_seen": False,  # driver 0.12.11's "DSP mode is 6 dB louder" warning was shown
     "hp_plug_notice": True,  # Playback's "headphones plugged in, but it plays on Speakers" notice
     "card": None,            # the card managed with two in the machine: its ALSA id ("AE9"); None = the first

@@ -11,16 +11,16 @@ import tempfile
 import time
 
 from PySide6.QtCore import QProcess, QSize, Qt, QTimer
-from PySide6.QtGui import QAction, QColor
+from PySide6.QtGui import QAction, QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
-                               QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
+                               QKeySequenceEdit, QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
                                QRadioButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QTableWidget,
                                QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 
 from . import __version__
 from . import card as C
-from . import config, ddl, encoder, icons, pipewire, profiles
+from . import config, ddl, encoder, hotkey, icons, pipewire, profiles
 from . import theme as T
 from .widgets import (TabBar, Dial, EffectControl, EqGraph, LevelBar, PaletteCard, ProfileCarousel, Segmented,
                       SpeakerDiagram, Throttle, ToggleSwitch, VolumeRow, label)
@@ -3819,13 +3819,47 @@ class ScoutPage(Page):
         col.addWidget(label(
             "Hear your enemies before they hear you. Scout Mode brings out footsteps, reloads and "
             "distant movement in games.", wrap=True))
+        if C.is_zxr():
+            smart = ("While it's on, the card switches Smart Volume on at your current level and "
+                     "uses Creative's Scout EQ curve.")
+        else:
+            smart = ("While it's on, the card switches Smart Volume on at 90 and uses Creative's "
+                     "Scout EQ curve.")
         col.addWidget(label(
-            "While it's on, the card switches Smart Volume on at 90 and uses Creative's Scout EQ "
-            "curve. Your own Smart Volume and EQ settings come back when you switch it off.",
+            smart + " Your own Smart Volume and EQ settings come back when you switch it off.",
             "muted", wrap=True))
         col.addStretch()
         bl.addLayout(col, 1)
         self.lay.addWidget(box)
+
+        hk = QFrame()
+        hk.setObjectName("card")
+        hl = QVBoxLayout(hk)
+        hl.setContentsMargins(24, 18, 24, 18)
+        hl.setSpacing(8)
+        hl.addWidget(label("Global hotkey", "sectionTitle"))
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        self.hk_on = QCheckBox("Toggle Scout Mode anywhere")
+        self.hk_on.setChecked(bool(ctx.settings["scout_hotkey_enabled"]))
+        row.addWidget(self.hk_on)
+        self.hk_edit = QKeySequenceEdit(QKeySequence(ctx.settings["scout_hotkey"] or ""))
+        self.hk_edit.setMaximumWidth(220)
+        self.hk_edit.setToolTip("Click and press the shortcut you want (for example Ctrl+Alt+S)")
+        row.addWidget(self.hk_edit)
+        row.addStretch()
+        hl.addLayout(row)
+        self.hk_note = label("", "hint", wrap=True)
+        hl.addWidget(self.hk_note)
+        self.lay.addWidget(hk)
+
+        self.hk_on.toggled.connect(self._hotkey_enabled)
+        self.hk_edit.editingFinished.connect(self._hotkey_changed)
+        self.shortcut = QShortcut(self)
+        self.shortcut.setContext(Qt.ApplicationShortcut)
+        self.shortcut.activated.connect(self._toggle_scout)
+        self._apply_hotkey()
+
         self.banner = Banner("", "Enable DSP effects", warn=True)
         self.banner.button.clicked.connect(self._enable)
         self.lay.addWidget(self.banner)
@@ -3835,6 +3869,46 @@ class ScoutPage(Page):
         if confirm_dsp_louder(self, self.ctx):
             self.card.set(C.SBX, True)
             self.ctx.set_direct(False)
+
+    def _toggle_scout(self):
+        if self.card.present:
+            self.card.set(C.SCOUT, not bool(self.card.get(C.SCOUT)))
+
+    def _hotkey_enabled(self, on):
+        self.ctx.settings["scout_hotkey_enabled"] = bool(on)
+        self._apply_hotkey()
+
+    def _hotkey_changed(self):
+        text = self.hk_edit.keySequence().toString(QKeySequence.PortableText)
+        if text != self.ctx.settings["scout_hotkey"]:
+            self.ctx.settings["scout_hotkey"] = text
+        self._apply_hotkey()
+
+    def _apply_hotkey(self):
+        """Register the desktop shortcut, or take it back when turned off."""
+        seq = self.ctx.settings["scout_hotkey"] or ""
+        on = bool(self.ctx.settings["scout_hotkey_enabled"])
+        if on:
+            global_on = bool(seq and hotkey.register(seq))
+        else:
+            hotkey.unregister()
+            global_on = False
+        # The window shortcut is the fallback for desktops without media-keys;
+        # on GNOME the desktop grabs the key first, so it doesn't fire twice.
+        self.shortcut.setKey(QKeySequence(seq) if on and seq else QKeySequence())
+        self.hk_edit.setEnabled(on)
+        pretty = QKeySequence(seq).toString(QKeySequence.NativeText) if seq else ""
+        if not on:
+            note = "Off. The shortcut isn't registered with the desktop."
+        elif not seq:
+            note = "Press a shortcut above first."
+        elif global_on:
+            note = ("%s toggles Scout Mode from anywhere (added to the desktop's keyboard "
+                    "shortcuts)." % pretty)
+        else:
+            note = ("This desktop doesn't take global shortcuts from the app; %s works while "
+                    "this window has the focus." % pretty)
+        self.hk_note.setText(note)
 
     def refresh(self):
         if not self.card.present:
