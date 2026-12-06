@@ -4030,7 +4030,7 @@ class MixerPage(Page):
         self.master.valueChanged.connect(Throttle(
             lambda v: self.card.set(C.MASTER, C.master_pct_to_raw(v, self.card.master_max())), 30))
         self.master.muteToggled.connect(lambda m: self.card.set(C.MASTER_SW, not m))
-        self.master.btn.setVisible(bool(C.feature("master_switch", True)))
+        self.master.btn.setVisible(False)   # refresh() shows it with the card's switch
         g.addWidget(self.master, r, 1)
         r += 1
         # one slider per PipeWire channel, like the desktop's own mixer; rows are
@@ -4174,8 +4174,10 @@ class MixerPage(Page):
             return
         state = C.shown_output(self.card)
         self.out_name.setText("Headphones" if state == "headphones" else "Speakers")
+        shown = bool(C.feature("master_switch", True)) and self.card.has(C.MASTER_SW)
+        self.master.btn.setVisible(shown)
         raw = self.card.get(C.MASTER, 0)
-        muted = not self.card.get(C.MASTER_SW, True)
+        muted = shown and not self.card.get(C.MASTER_SW, True)
         top = self.card.master_max()
         self.master.set_state(C.master_raw_to_pct(raw, top), muted,
                               f"{C.master_raw_to_db(raw, top):.1f} dB" if raw else "−∞ dB")

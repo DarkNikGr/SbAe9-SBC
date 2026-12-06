@@ -680,6 +680,7 @@ class VolumeRow(QWidget):
 
     def _set_icon(self, muted):
         self.btn.setIcon(icons.icon(self.icon_off if muted else self.icon_on))
+        self.btn.setToolTip("Unmute" if muted else "Mute")
 
     def _mute(self, muted):
         self._set_icon(muted)

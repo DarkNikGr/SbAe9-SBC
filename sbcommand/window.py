@@ -935,7 +935,8 @@ class MainWindow(QMainWindow):
         vsep.setStyleSheet(f"background:{T.TEXT};")
         bl.addWidget(vsep)
         self.vol = VolumeRow(width=190, show_value=False)
-        self.vol.btn.setVisible(bool(C.feature("master_switch", True)))
+        # refresh() shows the mute button once the card reports its switch.
+        self.vol.btn.setVisible(False)
         self.vol.setToolTip(C.volume_tip())
         self.vol.valueChanged.connect(Throttle(
             lambda val: self.card.set(C.MASTER, C.master_pct_to_raw(val, self.card.master_max())), 30))
@@ -954,6 +955,7 @@ class MainWindow(QMainWindow):
         self.card.reloading_changed.connect(self._on_card)
         ctx.profile_changed.connect(self.refresh)
         ctx.pw.updated.connect(self._refresh_mic_mute)
+        ctx.pw.updated.connect(self._refresh_master_mute)
         ctx.pw.updated.connect(self._refresh_dsp_wait)
 
         start = ctx.settings["page"]
@@ -1106,6 +1108,20 @@ class MainWindow(QMainWindow):
             _, muted = pipewire.get_volume(n.source["id"])
             self.mic.set_state(self.card.get(C.MIC, 0) / 99, muted)
 
+    def _refresh_master_mute(self, *_):
+        """Show the card's Master Playback Switch and read the live mute and
+        volume state. Reached on app start, an outside ALSA change, an output
+        change and a card-profile change (the switch is not reset by those)."""
+        if not (self.card.present and self.card.answering):
+            self.vol.btn.setVisible(False)
+            return
+        shown = bool(C.feature("master_switch", True)) and self.card.has(C.MASTER_SW)
+        self.vol.btn.setVisible(shown)
+        raw = self.card.get(C.MASTER, 0)
+        top = self.card.master_max()
+        self.vol.set_state(C.master_raw_to_pct(raw, top), shown and not self.card.get(C.MASTER_SW, True))
+        self.vol.setToolTip(C.volume_tip(C.master_raw_to_db(raw, top)))
+
     def refresh(self):
         # a card that stopped answering (driver 0.12.8) is as good as missing
         present = self.card.present and self.card.answering
@@ -1145,10 +1161,7 @@ class MainWindow(QMainWindow):
             self.dot.set_color(T.WARN)
             self.dot.setToolTip("DSP path, SBX off")
             self.profile_lbl.setText("Off")
-        raw = self.card.get(C.MASTER, 0)
-        top = self.card.master_max()
-        self.vol.set_state(C.master_raw_to_pct(raw, top), not self.card.get(C.MASTER_SW, True))
-        self.vol.setToolTip(C.volume_tip(C.master_raw_to_db(raw, top)))
+        self._refresh_master_mute()
         self.mic.set_state(self.card.get(C.MIC, 0) / 99, self.mic.btn.isChecked())
 
     def closeEvent(self, e):

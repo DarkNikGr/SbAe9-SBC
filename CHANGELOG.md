@@ -5,6 +5,10 @@ driver ([SbAe9-Drv](https://github.com/3xHelix/SbAe9-Drv)).
 
 ## Unreleased
 
+- ZxR: the volume areas (bottom bar and Mixer) expose the driver's
+  `Master Playback Switch` as a speaker/mute button: on plays, off mutes,
+  and the volume slider keeps working while muted. It is hidden on a driver
+  that does not have the control.
 - ZxR: Voice Clarity has the driver's 8-band Mic EQ when it exposes it: an
   enable switch, eight gain sliders, and each band's centre frequency and
   width when the driver has those controls. On a driver without them the

@@ -49,7 +49,7 @@ _FEATURES = {
     "direct_select": True,       # Direct Mode is a value of that control
     "single_output": True,       # one PipeWire sink; PCM 0 plays every output
     "master_step": 1.0,          # Master Playback Volume: 0..90, 1 dB per step
-    "master_switch": False,      # no Master Playback Switch
+    "master_switch": True,       # Master Playback Switch (wave 8; card.has gates older drivers)
     "eq_zero": 0,                # EQ -120..120, 0 = 0 dB
     "eq_step": 0.1,              # 0.1 dB per step
     "fixed_bits": "24-bit",      # 24 msbits in 32-bit words
