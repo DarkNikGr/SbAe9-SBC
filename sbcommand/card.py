@@ -828,6 +828,17 @@ class AE9(QObject):
                     mic[key] = int(self.get(name, 0) or 0)
             if self.has(VC_MORPH):
                 mic["morph"] = int(self.get(VC_MORPH, 0) or 0)
+        # Wave 6 (ZxR): the driver's Mic EQ enable switch and band gains.
+        # Gains are the driver's raw tenths of a dB, in ascending band order.
+        # Profiles saved before wave 6 have neither key; apply() leaves the
+        # controls alone then (and on a card without them).
+        if is_zxr():
+            if self.has(MIC_EQ_SW):
+                mic["eq_sw"] = bool(self.get(MIC_EQ_SW, False))
+            bands = mic_eq_bands(self)
+            if bands:
+                mic["eq"] = [int(self.get(gain, 0) or 0)
+                             for _num, gain, _freq, _width in bands]
         if mic:
             snap["mic"] = mic
         speaker = {}
@@ -839,6 +850,14 @@ class AE9(QObject):
             speaker["sub_boost"] = bool(self.get(BASS_SUB_BOOST, False))
         elif self.has(BASS_SUB_GAIN_OLD):
             speaker["sub_boost"] = bool(self.get(BASS_SUB_GAIN_OLD, 0))
+        # Wave 6 (ZxR): per-speaker polarity invert, only for the channels the
+        # driver exposes. Older profiles have no "polarity" key: applying one
+        # leaves the switches unchanged.
+        if is_zxr():
+            polarity = {ch: bool(self.get(speaker_polarity(ch), False))
+                        for ch in SPEAKER_CHANNELS if self.has(speaker_polarity(ch))}
+            if polarity:
+                speaker["polarity"] = polarity
         if speaker:
             snap["speaker"] = speaker
         if self.has(FX_BASS_XOVER):
@@ -862,7 +881,25 @@ class AE9(QObject):
                 self.set(name, int(mic[key]))
         if "morph" in mic and self.has(VC_MORPH):
             self.set(VC_MORPH, int(mic["morph"]))
+        # Wave 6 (ZxR): Mic EQ gains then its enable switch. Turning it off
+        # goes first; turning it on last, so the first frame never uses the
+        # previous band values (the driver's wave-6 ordering).
+        if is_zxr():
+            bands = mic_eq_bands(self)
+            if "eq_sw" in mic and not bool(mic["eq_sw"]) and self.has(MIC_EQ_SW):
+                self.set(MIC_EQ_SW, False)
+            if "eq" in mic:
+                for (_num, gain, _freq, _width), value in zip(bands, mic["eq"]):
+                    self.set(gain, int(value))
+            if "eq_sw" in mic and bool(mic["eq_sw"]) and self.has(MIC_EQ_SW):
+                self.set(MIC_EQ_SW, True)
         speaker = profile.get("speaker", {})
+        # Wave 6 (ZxR): only the polarity switches the driver exposes.
+        if is_zxr():
+            for ch, on in (speaker.get("polarity") or {}).items():
+                name = speaker_polarity(ch)
+                if self.has(name):
+                    self.set(name, bool(on))
         if "bass_redirect" in speaker and self.has(BASS_REDIRECT):
             self.set(BASS_REDIRECT, bool(speaker["bass_redirect"]))
         if "bass_xover" in speaker and self.has(BASS_XOVER):

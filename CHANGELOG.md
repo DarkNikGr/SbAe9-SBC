@@ -13,6 +13,10 @@ driver ([SbAe9-Drv](https://github.com/3xHelix/SbAe9-Drv)).
   switches (Front L/R, Center, Subwoofer, Rear L/R), shown only when the
   driver exposes them. They flip a speaker's phase by 180° and are greyed
   outside the current Speaker Config; the block is off in Direct Mode.
+- ZxR: SBX profiles save and apply that state: the Mic EQ enable switch,
+  its eight band gains (the driver's 0.1 dB units) and the six polarity
+  switches. Older profiles and Creative's stock profiles, whose 2014 XML
+  has no such values, leave those controls alone when applied.
 - ZxR: the centre-channel position enum is not shown: the driver does not
   expose it, because the Above/Below encoding for `0x96/0x20` is unproven.
 - ZxR: Voice Clarity now has the Windows panel's Noise Reduction, Smart

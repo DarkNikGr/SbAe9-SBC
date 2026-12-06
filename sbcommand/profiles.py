@@ -4,6 +4,22 @@
 "Default" is what the driver (and Windows) start with. Gaming, Movie and
 Music are starting points in the spirit of the Creative app's stock
 profiles; users can save their own on top.
+
+Profile JSON is additive and backward compatible. A key that is missing
+leaves that setting unchanged when the profile is applied; it is never
+reset to a default. On a ZxR whose driver exposes the wave-6 controls a
+profile saved by this app also carries:
+
+* ``mic.eq_sw``: the Mic EQ enable switch (bool).
+* ``mic.eq``: the eight band gains, raw driver tenths of a dB, in
+  ascending band order (e.g. ``[0, 30, 0, ...]`` is +3.0 dB on band 1).
+* ``speaker.polarity``: ``{channel: inverted}`` for the six polarity
+  switches the driver has (Front L/R, Center, Sub, Rear L/R).
+
+Creative's 2014 ``Profile/*.xml`` has no Mic EQ gains or polarity values,
+so the stock ZxR profiles below deliberately omit these keys: applying one
+leaves the card's Mic EQ and polarity as they are. Mic EQ centre frequency
+and width are not stored either (the driver does not expose them yet).
 """
 
 import copy
@@ -99,6 +115,8 @@ BUILTIN = [
 # ZxR. Every value is from the 2014 CD's Profile/*.xml (version 2.0), including
 # the CrystalVoice and bass-management blocks the app's other built-ins omit.
 # Levels are the panel's 0..1 values as 0..100, EQ bands are dB (pre-gain 0).
+# The XML has no Mic EQ gains or speaker polarity, so those are not guessed:
+# see the module docstring.
 _ZXR_GAME_MIC = {"nr": True, "aec": False, "svm": True, "svm_level": 74,
                  "focus": False, "focus_width": 30, "morph": 0}
 _ZXR_GAME_SPEAKER = {"bass_redirect": False, "bass_xover": 80, "sub_boost": False}
