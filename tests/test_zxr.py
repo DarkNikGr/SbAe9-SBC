@@ -200,16 +200,31 @@ class ControlMapTest(ZxrCase):
         self.assertFalse(self.card("Voice Morphing Capture Switch"))
         self.assertEqual(card.get(C.VC_MORPH), 0)
 
+    def test_commander_profiles_and_presets_imported(self):
+        # 24 menu profiles (the 25 files include BaseProfile, the fallback)
+        self.assertEqual(len(profiles.COMMANDER_PROFILES), 24)
+        names = [p["name"] for p in profiles.COMMANDER_PROFILES]
+        self.assertNotIn("BaseProfile", names)
+        g = profiles.find({"profiles": []}, "Gaming")
+        self.assertEqual(g["fx"]["Surround"], (True, 67))
+        self.assertEqual(g["fx"]["Crystalizer"], (True, 30))
+        self.assertEqual(g["fx"]["Bass"], (True, 10))
+        self.assertEqual(g["fx_hp"]["Smart Volume"], (True, 74))
+        self.assertEqual(g["speaker"]["bass_xover"], 80)
+
     def test_profiles_have_the_zxr_presets(self):
         hw = profiles.hw_eq_presets()
-        self.assertIn("New Age", hw)
-        self.assertNotIn("Cinema", hw)
+        self.assertIn("New Age", hw)          # the driver's own table
+        self.assertIn("Cinema", hw)           # Sound Blaster Command import
+        self.assertIn("Rock", hw)
         self.assertNotIn("Custom", hw)
-        self.assertEqual(list(hw), ["Acoustic", "Classical", "Country", "Dance", "Flat",
-                                    "Jazz", "New Age", "Pop", "Rock", "Vocal"])
-        # read back from the real card: 0.1 dB steps, not the AE-9's whole dB
-        self.assertEqual(hw["Classical"][2:5], [6.0, 6.0, 3.1])
-        self.assertEqual(hw["Pop"][-1], 6.0)
+        # Commander curves (pre-gain + ten bands, dB)
+        self.assertEqual(hw["Rock"], [0, 0, 0, 2, 1, 0, 3, 1, -1, 3, 3])
+        hp = profiles.hw_eq_presets(headphones=True)
+        self.assertEqual(hp["LeagueOfLegends"],
+                         [0, -3, 0, -3, -4, -5, -1, -3, -2, 2, 0])
+        # the driver's own preset survives with its 0.1 dB values
+        self.assertEqual(hw["New Age"][2:5], [2.0, 2.0, 0])
 
 
 class SpeakerSetupTest(ZxrCase):

@@ -862,10 +862,14 @@ class AE9(QObject):
             snap["speaker"] = speaker
         if self.has(FX_BASS_XOVER):
             snap["xbass_crossover"] = int(self.get(FX_BASS_XOVER, 0) or 0) * 10
+        snap["output"] = output_state(self)
         return snap
 
     def apply(self, profile, include_eq=True):
-        for e, (on, lvl) in profile.get("fx", {}).items():
+        fx = profile.get("fx", {})
+        if output_state(self) == "headphones" and profile.get("fx_hp"):
+            fx = profile["fx_hp"]
+        for e, (on, lvl) in fx.items():
             self.set(fx_level(e), int(lvl))
             self.set(fx_switch(e), bool(on))
         if profile.get("sv_mode") in self.items(SV_MODE):

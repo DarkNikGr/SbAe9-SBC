@@ -25,6 +25,7 @@ and width are not stored either (the driver does not expose them yet).
 import copy
 
 from . import card as C
+from . import commander_data as CD
 
 FLAT = [0] * 11
 
@@ -86,10 +87,37 @@ ZXR_EQ_PRESETS = {
     "Vocal": [0, -2.0, -1.2, -1.2, 0, 3.1, 4.0, 3.1, 0, 0, 1.1],
 }
 
+# Sound Blaster Command 3.4.98 ships 35 presets with separate Speaker and
+# Headphone curves. Start from the driver's old tables (same name -> its
+# curve on both outputs) and then add/override with the Commander data.
+ZXR_EQ_PRESETS_HP = dict(ZXR_EQ_PRESETS)
+ZXR_EQ_PRESETS_HP.update({n: v["Headphone"] for n, v in CD.EQ_PRESETS.items()})
+ZXR_EQ_PRESETS.update({n: v["Speaker"] for n, v in CD.EQ_PRESETS.items()})
 
-def hw_eq_presets():
-    """The hardware EQ preset curves for the managed card."""
-    return ZXR_EQ_PRESETS if C.is_zxr() else HW_EQ_PRESETS
+
+def hw_eq_presets(headphones=False):
+    """The hardware EQ preset curves for the managed card.
+
+    The Sound Blaster Command package ships the same 35 presets (with
+    separate Speaker and Headphone curves) in every PCIe AE/Z product
+    package; the USB G6/X3 set differs and is not managed here.
+    """
+    if C.is_zxr():
+        return ZXR_EQ_PRESETS_HP if headphones else ZXR_EQ_PRESETS
+    base = dict(HW_EQ_PRESETS)
+    base.update({n: v["Headphone" if headphones else "Speaker"]
+                 for n, v in CD.EQ_PRESETS.items()})
+    return base
+
+
+def hw_eq_curve(name, headphones=False):
+    """The 11-value (pre-gain + 10 bands) curve for a hardware preset."""
+    return hw_eq_presets(headphones).get(name)
+
+
+def zxr_headphones(card):
+    """True when the card's Output Select is the headphone mode."""
+    return C.output_state(card) == "headphones"
 
 BUILTIN = [
     _p("Default", "default", "Built-in",
@@ -152,10 +180,40 @@ STOCK_ZXR = [
 ]
 
 
+def _commander(p):
+    """A Sound Blaster Command 3.4.98 profile (Speaker and Headphone sets).
+
+    The Commander profile JSON carries no EQ and no mic chain, so applying
+    one leaves the card's EQ and microphone settings untouched.
+    """
+    return {"name": p["name"], "art": "default", "author": "Creative",
+            "builtin": True, "order": p["order"],
+            "fx": dict(p["fx"]), "fx_hp": dict(p["fx_hp"]),
+            "sv_mode": p["sv_mode"], "speaker": dict(p["speaker"])}
+
+
+# The 25 profiles the Sound Blaster Command package installs (BaseProfile is
+# the factory fallback, not a menu entry).  Verified byte-identical in the
+# ZxR, AE5, AE5Plus, AE7, AE9, AE9PE, Z, ZSE and Zx packages; the USB G6/X3
+# packages are a different, smaller set and are not managed here.
+COMMANDER_PROFILES = [_commander(p) for p in CD.PROFILES if p["name"] != "BaseProfile"]
+
+
 def all_builtins():
-    """The built-in profiles: Creative's five stock ZxR ones on a ZxR, then
-    this app's own."""
-    return (STOCK_ZXR + BUILTIN) if C.is_zxr() else BUILTIN
+    """The built-in profiles: the Commander set first (its values win for
+    shared names), then Creative's five 2014 stock ZxR profiles on a ZxR,
+    then this app's own."""
+    src = list(COMMANDER_PROFILES)
+    if C.is_zxr():
+        src += STOCK_ZXR
+    src += BUILTIN
+    merged, seen = [], set()
+    for p in src:
+        if p["name"] in seen:
+            continue
+        seen.add(p["name"])
+        merged.append(p)
+    return merged
 
 
 def all_profiles(settings):
@@ -179,16 +237,19 @@ def matches(profile, snap):
     """True when the card's current settings equal the profile."""
     if not profile:
         return False
+    fx = profile.get("fx", {})
+    if snap.get("output") == "headphones" and profile.get("fx_hp"):
+        fx = profile["fx_hp"]
     for e in C.EFFECTS:
-        want = profile["fx"].get(e)
+        want = fx.get(e)
         have = snap["fx"].get(e)
         if want and have and (bool(want[0]) != have[0] or int(want[1]) != have[1]):
             return False
     if profile.get("sv_mode") != snap.get("sv_mode"):
         return False
-    if bool(profile.get("eq_on")) != snap.get("eq_on"):
+    if "eq_on" in profile and bool(profile["eq_on"]) != snap.get("eq_on"):
         return False
-    if not eq_equal(profile["eq"], snap["eq"]):
+    if profile.get("eq") is not None and not eq_equal(profile["eq"], snap["eq"]):
         return False
     # the mic chain and bass management, when the profile stores them
     # (Creative's stock profiles and any profile saved by this app)

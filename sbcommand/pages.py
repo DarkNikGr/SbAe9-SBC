@@ -427,7 +427,13 @@ class EqPage(Page):
             self.card.set(C.EQ_ON, True)
 
     def _apply_hw(self, name):
-        self.card.set(C.EQ_PRESET, name, force=True)
+        # Apply the actual curve (the Commander data can differ from the
+        # driver's own table), then keep a matching enum label if there is one.
+        curve = profiles.hw_eq_curve(name, profiles.zxr_headphones(self.card))
+        if name in self.card.items(C.EQ_PRESET):
+            self.card.set(C.EQ_PRESET, name, force=True)
+        if curve is not None:
+            self.card.set_eq_db(curve)
         self.card.set(C.EQ_ON, True)
         self.refresh()
 
@@ -475,14 +481,15 @@ class EqPage(Page):
         if not self.card.present:
             return
         vals = self.card.eq_db()
-        hw = self.card.get_item(C.EQ_PRESET)
         users = self.ctx.settings["eq_presets"]
-        hw_presets = profiles.hw_eq_presets()
+        hw_presets = profiles.hw_eq_presets(profiles.zxr_headphones(self.card))
         current = None
-        if hw in hw_presets and profiles.eq_equal(hw_presets[hw], vals):
-            current = ("hw", hw)
-            vals = hw_presets[hw]  # show the 0.1 dB curve
-        else:
+        for n, curve in hw_presets.items():
+            if profiles.eq_equal(curve, vals):
+                current = ("hw", n)
+                vals = curve  # show the 0.1 dB curve
+                break
+        if current is None:
             for n, v in users.items():
                 if profiles.eq_equal(v, vals):
                     current = ("user", n)
@@ -493,7 +500,7 @@ class EqPage(Page):
 
         self.combo.blockSignals(True)
         self.combo.clear()
-        items = self.card.items(C.EQ_PRESET)
+        items = list(self.card.items(C.EQ_PRESET))
         for k, n in enumerate(items):
             # newer drivers list the game presets last: give them a heading
             if n in profiles.GAME_EQ_PRESETS and k > 0 and items[k - 1] not in profiles.GAME_EQ_PRESETS \
@@ -506,6 +513,10 @@ class EqPage(Page):
                 f.setBold(True)
                 head.setFont(f)
             self.combo.addItem(n, ("hw", n))
+        # Commander presets the driver's enum does not list (game curves).
+        for n in hw_presets:
+            if n not in items:
+                self.combo.addItem(n, ("hw", n))
         if users:
             self.combo.insertSeparator(self.combo.count())
             for n in users:
