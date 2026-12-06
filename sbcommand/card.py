@@ -23,7 +23,7 @@ from . import zxr as _zxr
 
 _zxr.register()          # the ZxR is a run-time model (sbae9kit/ is vendored)
 
-# Control names (from the snd-hda-codec-creative-ae9 driver)
+# Control names (from the snd-hda-codec-creative driver)
 OUTPUT = "Head Unit Output"            # Speakers / Headphones
 MASTER = "Master Playback Volume"      # 0..254, 0.5 dB steps, -127..0 dB
 MASTER_SW = "Master Playback Switch"
@@ -435,7 +435,7 @@ def reload_notice_active():
 RELOAD_STEPS = (
     f"systemctl --user stop {_OURS} {_UNITS}\n"
     "sudo systemctl stop alsa-state\n"
-    "sudo modprobe -r snd-hda-codec-creative-ae9 && sudo modprobe snd-hda-codec-creative-ae9\n"
+    "sudo modprobe -r snd-hda-codec-creative && sudo modprobe snd-hda-codec-creative\n"
     "sleep 25    # the DSP firmware loads\n"
     "sudo systemctl start alsa-state\n"
     f"systemctl --user start {_UNITS} {_OURS}")
@@ -1203,7 +1203,7 @@ def card_hints():
 def for_card(text):
     """`text` written for the AE-9, worded for the managed card ("AE-9" ->
     "AE-7"); unchanged on an AE-9. Module and command names (ae9-reload,
-    snd-hda-codec-creative-ae9) are lower case and stay."""
+    snd-hda-codec-creative) are lower case and stay."""
     short = card_short()
     return text if short == AE9_SHORT else text.replace(AE9_SHORT, short)
 
@@ -1393,7 +1393,7 @@ DSD_CONF = "/etc/modprobe.d/ae9-dsd.conf"
 
 def dsd_conf_text(on):
     return ("# Written by Sound Blaster Command: native DSD64 on the AE-9 (driver 0.12.14+)\n"
-            f"options snd-hda-codec-creative-ae9 pcm_dsd={1 if on else 0}\n")
+            f"options snd-hda-codec-creative pcm_dsd={1 if on else 0}\n")
 
 
 def has_native_dsd():

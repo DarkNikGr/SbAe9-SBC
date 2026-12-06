@@ -4,7 +4,7 @@ reserved. Read-only, no Qt: it reads sysfs and /proc/asound files, and
 (read_card_model() only) asks `amixer cget` for the driver's "Card Model".
 (Its names are also in sbae9kit.ae9, which is where apps use them from.)
 
-Only cards bound to the AE driver count: snd-hda-codec-creative-ae9 drives the
+Only cards bound to the AE driver count: snd-hda-codec-creative drives the
 PCI device itself, so /sys/class/sound/cardN/device/driver names it. The same
 boards under the in-tree snd_hda_intel are never ours. Each of our cards is
 identified, first match wins, by:
@@ -29,7 +29,7 @@ Naming, in both apps:
     card.id        the ALSA card id ("AE9"): card.hw(4) = "hw:AE9,4",
                    card.proc = "/proc/asound/AE9"
     card.index     the ALSA card number: changes between boots, never store it
-The driver module (snd-hda-codec-creative-ae9) and its debugfs folder
+The driver module (snd-hda-codec-creative) and its debugfs folder
 (creative_ae9) keep the AE-9's name on every board.
 """
 
@@ -39,7 +39,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass, field
 
-DRIVER = "snd_hda_codec_creative_ae9"
+DRIVER = "snd_hda_codec_creative"
 CREATIVE = 0x1102
 DEFAULT_ID = "AE9"     # what card_id() says when no card is found (as before detection)
 ROOT = "/"             # tests point this at a fake tree (testing.fake_sound_tree)

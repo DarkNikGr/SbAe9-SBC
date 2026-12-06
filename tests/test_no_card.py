@@ -91,7 +91,7 @@ class NotAnsweringTest(AppTestCase):
         self.assertTrue(w.no_card.steps_box.isVisible())
         steps = w.no_card.steps.text()
         for want in ("systemctl --user stop", "wireplumber", "sudo systemctl stop alsa-state",
-                     "sudo modprobe -r snd-hda-codec-creative-ae9 && sudo modprobe snd-hda-codec-creative-ae9",
+                     "sudo modprobe -r snd-hda-codec-creative && sudo modprobe snd-hda-codec-creative",
                      "sudo systemctl start alsa-state", "systemctl --user start"):
             self.assertIn(want, steps)
         self.assertFalse(w.bottom_bar.isVisible())

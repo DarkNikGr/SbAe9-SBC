@@ -73,9 +73,9 @@ CARD_LONGNAME = ["Creative Labs Sound Blaster AE-9 (fake)"]
 # The ZxR is registered by sbcommand/zxr.py, not in the vendored kit, so its
 # fake card lives here (same shape as kit_testing.AE9_CARD).
 ZXR_CARD = ("ZxR", "Sound Blaster ZxR", "Creative Labs Sound Blaster ZxR at 0xfbf04000 irq 46",
-            (0x1102, 0x0033), "snd-hda-codec-creative-ae9", ("0p", "0c", "1p", "2c", "4p", "5p"))
+            (0x1102, 0x0033), "snd-hda-codec-creative", ("0p", "0c", "1p", "2c", "4p", "5p"))
 ZXR_CARD_ALT = ("ZxR", "Sound Blaster ZxR", "Creative Labs Sound Blaster ZxR at 0xfbf04000 irq 46",
-                (0x1102, 0x0010), "snd-hda-codec-creative-ae9", ("0p", "0c", "1p", "2c", "4p", "5p"))
+                (0x1102, 0x0010), "snd-hda-codec-creative", ("0p", "0c", "1p", "2c", "4p", "5p"))
 
 
 def sound_cards(*cards):
@@ -289,7 +289,7 @@ CARD_MODELS = kit_testing.fake_card_models()
 C.module_version = lambda: PARAMS.get("version")
 DSP_PATH = {"ready": True}      # the kernel log: a playback ran in DSP mode since boot
 C.dsp_path_ready = lambda: DSP_PATH["ready"]
-DRIVER = {"loaded": True, "listed": True}   # /sys/module/snd_hda_codec_creative_ae9, /proc/asound/AE9
+DRIVER = {"loaded": True, "listed": True}   # /sys/module/snd_hda_codec_creative, /proc/asound/AE9
 C.driver_loaded = lambda: DRIVER["loaded"]
 C.card_listed = lambda card_id="AE9": DRIVER["listed"]
 C.reload_tool = lambda: "/usr/bin/ae9-reload" if DRIVER["reload_tool"] else None

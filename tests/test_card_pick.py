@@ -56,8 +56,8 @@ class PickTest(S.AppTestCase):
 
     def test_nodes_of_the_picked_card_only(self):
         two_cards()
-        ae7 = {"alsa.driver_name": "snd_hda_codec_creative_ae9", "api.alsa.path": "hw:1,0"}
-        ae9_ = {"alsa.driver_name": "snd_hda_codec_creative_ae9", "api.alsa.path": "hw:2,0"}
+        ae7 = {"alsa.driver_name": "snd_hda_codec_creative", "api.alsa.path": "hw:1,0"}
+        ae9_ = {"alsa.driver_name": "snd_hda_codec_creative", "api.alsa.path": "hw:2,0"}
         C.select("AE9")
         self.assertTrue(pipewire._is_ae9(ae9_))
         self.assertFalse(pipewire._is_ae9(ae7))
@@ -67,7 +67,7 @@ class PickTest(S.AppTestCase):
 
     def test_one_card_takes_any_of_ours(self):
         """As before the pick: one card, no stricter matching."""
-        node = {"alsa.driver_name": "snd_hda_codec_creative_ae9", "api.alsa.path": "hw:7,0"}
+        node = {"alsa.driver_name": "snd_hda_codec_creative", "api.alsa.path": "hw:7,0"}
         self.assertTrue(pipewire._is_ae9(node))
 
 

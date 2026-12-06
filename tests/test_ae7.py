@@ -347,7 +347,7 @@ class CardModelTest(S.AppTestCase):
     def test_names_the_card(self):
         # a card whose id and names don't say (a renamed id): the control does
         odd = ("Mine", "Creative card", "Creative card at 0xfc004000 irq 45",
-               (0x1102, 0x9999), "snd-hda-codec-creative-ae9", ("0p", "0c"))
+               (0x1102, 0x9999), "snd-hda-codec-creative", ("0p", "0c"))
         S.sound_cards(kt.HDMI_CARD, odd)
         self.assertEqual(C.cards(), [])
         S.sound_cards(kt.HDMI_CARD, odd)
@@ -434,7 +434,7 @@ class AE7OffTest(S.AppTestCase):
         self.assertNotIn("parked", window.no_card_reason(self.ctx.card))
 
     def test_ours(self):
-        fake_pci("0000:05:00.0", C.ae9.boards.AE7_PCI, "snd-hda-codec-creative-ae9")
+        fake_pci("0000:05:00.0", C.ae9.boards.AE7_PCI, "snd-hda-codec-creative")
         self.assertIsNone(C.ae9.ae7_waiting())
 
     def test_ae9_screen_unchanged(self):

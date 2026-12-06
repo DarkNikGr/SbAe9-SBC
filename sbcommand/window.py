@@ -638,7 +638,7 @@ AE7_REBOOT = " Run this in a terminal and reboot to try it (see the driver's doc
 AE7_CHECK = " This command says what's missing:"
 AE7_PARKED_BAR = "Sound Blaster AE-7 found, parked (no driver): experimental support is off (sudo ae9-ae7-enable)."
 AE7_OFF_BAR = "Sound Blaster AE-7 found: experimental support is off (sudo ae9-ae7-enable)."
-NO_DRIVER = ("The AE-9 driver (snd-hda-codec-creative-ae9) isn't loaded. "
+NO_DRIVER = ("The AE-9 driver (snd-hda-codec-creative) isn't loaded. "
              "Install or load it, and the card shows up here.")
 
 

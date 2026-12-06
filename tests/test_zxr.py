@@ -47,7 +47,7 @@ class DetectionTest(ZxrCase):
 
     def test_name_fallback(self):
         card = ("Generic", "Sound Blaster ZxR", "Creative Labs Sound Blaster ZxR at 0xfbf04000 irq 46",
-                (0x1102, 0x9999), "snd-hda-codec-creative-ae9", ("0p",))
+                (0x1102, 0x9999), "snd-hda-codec-creative", ("0p",))
         S.sound_cards(card)
         self.assertEqual(C.card_id(), "Generic")
         self.assertEqual(C.card_short(), "ZxR")
@@ -55,7 +55,7 @@ class DetectionTest(ZxrCase):
 
     def test_subsystem_fallback(self):
         card = ("Generic", "Unknown", "Unknown at 0xfbf04000 irq 46",
-                (0x1102, 0x0033), "snd-hda-codec-creative-ae9", ("0p",))
+                (0x1102, 0x0033), "snd-hda-codec-creative", ("0p",))
         S.sound_cards(card)
         self.assertEqual(C.card_short(), "ZxR")
         self.assertEqual(C.board().source, "subsys")

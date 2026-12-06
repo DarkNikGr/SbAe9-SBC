@@ -4827,7 +4827,7 @@ class SettingsPage(Page):
         n = self.ctx.pw.nodes
         lines = [
             f"<b>{self.card.longname or C.for_card('Sound Blaster AE-9 not found')}</b>",
-            f"ALSA card {self.card.card_index} · driver snd-hda-codec-creative-ae9 {mod}",
+            f"ALSA card {self.card.card_index} · driver snd-hda-codec-creative {mod}",
             ("Playback rates: " + "/".join(f"{r / 1000:g}" for r in pipewire.offered_rates()) + " kHz"
              f" · sample bits: {C.fixed_bits()[:-4]}" if not C.is_ae9() else
              "Playback rates: " + ("/".join(f"{r / 1000:g}" for r in pipewire.card_rates(

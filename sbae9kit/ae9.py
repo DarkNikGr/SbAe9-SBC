@@ -28,7 +28,7 @@ def read_card_model(index):
     testing.fake_card_models() answers here too."""
     return boards.read_card_model(index)
 
-DRIVER = "snd_hda_codec_creative_ae9"   # the module, for every board
+DRIVER = "snd_hda_codec_creative"   # the module, for every board
 CARD_ID = "AE9"     # the AE-9's ALSA id; for the card that's here, use card_id()
 MODULE = f"/sys/module/{DRIVER}"
 MODULE_PARAMS = f"{MODULE}/parameters"
