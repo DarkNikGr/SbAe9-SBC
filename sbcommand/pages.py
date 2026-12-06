@@ -4096,6 +4096,7 @@ class EncoderPage(Page):
         self._ddl_action = ddl.Action(self)
         self._ddl_action.done.connect(self._ddl_action_done)
         self._ddl_note_keep = False
+        self._ddl_action_generation = 0
         # stereo card profile: 2.0 only, until the card plays a 5.1 stream
         self.surround_row = QWidget()
         sr = QHBoxLayout(self.surround_row)
@@ -4147,6 +4148,7 @@ class EncoderPage(Page):
         self.ddl_lbl.setText("Starting…" if on else "Stopping…")
         self.ddl_switch.setEnabled(False)
         self._ddl_action.start_bridge(on)
+        self._ddl_action_generation = getattr(self._ddl_action, "generation", 0)
 
     def _ddl_action_done(self, ok, msg):
         self.ddl_switch.setEnabled(True)
@@ -4158,6 +4160,11 @@ class EncoderPage(Page):
 
     def _ddl_status_done(self, available, running, text):
         if not C.feature("ddl_bridge", False):
+            return
+        # A status asked before the user toggled must not overwrite the action.
+        if self._ddl_action.busy:
+            return
+        if getattr(self._ddl_status, "generation", 0) < self._ddl_action_generation:
             return
         self.ddl_switch.setEnabled(available and not self._ddl_action.busy)
         self.ddl_switch.setCheckedSilently(running if available else False)

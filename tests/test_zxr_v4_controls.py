@@ -6,10 +6,11 @@ The wave-4 controls are added to the fixture's wave-3 snapshot here, so the
 same tests also cover older drivers that lack them (the widgets stay hidden).
 """
 
+import os
 import unittest
 from unittest import mock
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QProcess, Signal
 
 import support as S
 from sbae9kit import mixer as alsa
@@ -391,6 +392,103 @@ class DdlModuleTest(unittest.TestCase):
     def test_script_comes_from_path_only(self):
         with mock.patch.object(ddl.shutil, "which", return_value=None):
             self.assertIsNone(self._old_script())
+
+
+class DdlQProcessTest(ZxrCase):
+    """The real QProcess path: a fast/slow/non-executable stub, not fakes."""
+
+    def setUp(self):
+        super().setUp()
+        self._old_script = ddl.script
+        self.addCleanup(setattr, ddl, "script", self._old_script)
+        old_start = QProcess.start
+        QProcess.start = S.REAL_QPROCESS_START
+        self.addCleanup(setattr, QProcess, "start", old_start)
+
+    def script(self, body, name="bridge", executable=True):
+        folder = os.path.join(S._TMP, "ddl-bin", self.id().rsplit(".", 1)[-1])
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, name)
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\n" + body + "\n")
+        os.chmod(path, 0o755 if executable else 0o644)
+        ddl.script = lambda: path
+        return path
+
+    def timeout(self, name, ms):
+        old = getattr(ddl, name)
+        setattr(ddl, name, ms)
+        self.addCleanup(setattr, ddl, name, old)
+
+    def results(self, obj, signal):
+        out = []
+        signal.connect(lambda *a: out.append(a))
+        return out
+
+    def test_status_runs_a_real_qprocess(self):
+        self.script('echo "zxr-ddl-bridge: running (pid 7)"\nexit 0')
+        status = ddl.Status()
+        got = self.results(status, status.done)
+        self.assertTrue(status.request())
+        self.assertTrue(S.wait_until(lambda: got, 2))
+        self.assertEqual(got[-1], (True, True, "running (pid 7)"))
+        self.assertFalse(status.busy)
+
+    def test_status_timeout_is_unavailable_not_stopped(self):
+        self.script("sleep 5")
+        self.timeout("STATUS_TIMEOUT_MS", 100)
+        status = ddl.Status()
+        got = self.results(status, status.done)
+        status.request()
+        self.assertTrue(S.wait_until(lambda: got, 2))
+        self.assertEqual(got[-1], (False, False, "Status timed out"))
+        self.assertFalse(status.busy)
+
+    def test_action_timeout_reports_failure(self):
+        self.script("sleep 5")
+        self.timeout("START_TIMEOUT_MS", 100)
+        action = ddl.Action()
+        got = self.results(action, action.done)
+        action.start_bridge(True)
+        self.assertTrue(S.wait_until(lambda: got, 2))
+        self.assertEqual(got[-1], (False, "The DDL bridge didn't start."))
+        self.assertFalse(action.busy)
+
+    def test_error_occurred_ends_a_status_and_an_action(self):
+        path = self.script("exit 0", executable=False)
+        self.assertTrue(os.path.exists(path))
+        self.timeout("STATUS_TIMEOUT_MS", 2000)
+        status = ddl.Status()
+        got = self.results(status, status.done)
+        status.request()
+        self.assertTrue(S.wait_until(lambda: got, 2))
+        self.assertEqual(got[-1], (False, False, "Status timed out"))
+        self.assertFalse(status.busy)
+
+        self.timeout("START_TIMEOUT_MS", 2000)
+        action = ddl.Action()
+        got = self.results(action, action.done)
+        action.start_bridge(True)
+        self.assertTrue(S.wait_until(lambda: got, 2))
+        self.assertEqual(got[-1], (False, "The DDL bridge didn't start."))
+        self.assertFalse(action.busy)
+
+    def test_a_stale_status_does_not_overwrite_the_toggle(self):
+        self.script('case "$1" in\n'
+                    '  --status) sleep 0.4; echo "zxr-ddl-bridge: stopped"; exit 3 ;;\n'
+                    '  --start) echo "zxr-ddl-bridge: running"; exit 0 ;;\n'
+                    '  --stop) exit 0 ;;\n'
+                    'esac')
+        self.timeout("STATUS_TIMEOUT_MS", 4000)
+        pg = self.page(pages.EncoderPage)
+        self.assertTrue(S.wait_until(lambda: pg._ddl_status.busy, 2))
+        pg.ddl_switch.setChecked(True)                 # the user starts it
+        self.assertTrue(S.wait_until(lambda: pg._ddl_action.generation
+                                     and not pg._ddl_action.busy, 2))
+        self.assertTrue(S.wait_until(lambda: not pg._ddl_status.busy, 2))
+        S.process(20)
+        self.assertTrue(pg.ddl_switch.isChecked())     # not the old "stopped"
+        self.assertNotEqual(pg.ddl_lbl.text(), "stopped")
 
 
 if __name__ == "__main__":

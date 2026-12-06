@@ -326,6 +326,7 @@ encoder.UNIT_PATH = os.path.join(_TMP, "systemd", encoder.UNIT)
 import subprocess  # noqa: E402
 subprocess.run = _no_subprocess
 subprocess.Popen = _no_subprocess
+REAL_QPROCESS_START = QProcess.start
 QProcess.start = _qprocess_start
 
 

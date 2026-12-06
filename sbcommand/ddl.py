@@ -23,6 +23,16 @@ STATUS_TIMEOUT_MS = 4000
 START_TIMEOUT_MS = 20000
 STOP_TIMEOUT_MS = 15000
 
+# One sequence for status and actions: a result older than a switch the user
+# just made must not change what the page shows.
+_sequence = 0
+
+
+def _next_generation():
+    global _sequence
+    _sequence += 1
+    return _sequence
+
 
 def script():
     """The bridge command to run, or None when it isn't installed."""
@@ -48,6 +58,8 @@ def _status_result(rc, out, err):
         if line.startswith("zxr-ddl-bridge:"):
             text = line.split(":", 1)[1].strip()
             break
+    if rc == -1:
+        return False, False, text or "Status timed out"
     if rc == 0:
         return True, True, text or "Running"
     if rc == 3:
@@ -96,6 +108,7 @@ class _Command(QObject):
         self._callback = None
         self._timer = QTimer(self, singleShot=True)
         self._timer.timeout.connect(self._timed_out)
+        self.generation = 0        # a ddl-wide sequence value (see the page)
 
     @property
     def busy(self):
@@ -107,31 +120,48 @@ class _Command(QObject):
         self._callback = callback
         proc = self._proc = QProcess(self)
         proc.finished.connect(self._finished)
+        proc.errorOccurred.connect(self._failed)
         self._timer.start(timeout_ms)
         proc.start(path, args)
         return True
 
-    def _finished(self, code, _status):
+    def _finish(self, code, out="", err="", disconnect=True):
         proc, self._proc = self._proc, None
         self._timer.stop()
-        out = bytes(proc.readAllStandardOutput()).decode(errors="replace")
-        err = bytes(proc.readAllStandardError()).decode(errors="replace")
-        proc.deleteLater()
+        if proc is not None:
+            if disconnect:
+                try:
+                    proc.finished.disconnect(self._finished)
+                    proc.errorOccurred.disconnect(self._failed)
+                except (RuntimeError, TypeError):
+                    pass
+            proc.deleteLater()
         callback, self._callback = self._callback, None
         if callback:
             callback(code, out, err)
 
+    def _finished(self, code, _status):
+        proc = self._proc
+        out = bytes(proc.readAllStandardOutput()).decode(errors="replace") if proc else ""
+        err = bytes(proc.readAllStandardError()).decode(errors="replace") if proc else ""
+        self._finish(code, out, err)
+
+    def _failed(self, _error):
+        # The process could not start (or died): `finished` may never come.
+        self._finish(-1)
+
     def _timed_out(self):
         if self._proc is None:
             return
-        proc, self._proc = self._proc, None
-        proc.finished.disconnect()
+        proc = self._proc
+        try:
+            proc.finished.disconnect(self._finished)
+            proc.errorOccurred.disconnect(self._failed)
+        except (RuntimeError, TypeError):
+            pass
         proc.kill()
         proc.waitForFinished(200)
-        proc.deleteLater()
-        callback, self._callback = self._callback, None
-        if callback:
-            callback(-1, "", "")
+        self._finish(-1, disconnect=False)
 
 
 class Status(_Command):
@@ -141,6 +171,7 @@ class Status(_Command):
     def request(self):
         if self.busy:
             return False
+        self.generation = _next_generation()
         path = script()
         if not path:
             self.done.emit(False, False, "Not installed")
@@ -162,6 +193,7 @@ class Action(_Command):
     def start_bridge(self, on):
         if self.busy:
             return False
+        self.generation = _next_generation()
         path = script()
         if not path:
             self.done.emit(False, "The DDL bridge isn't installed.")
