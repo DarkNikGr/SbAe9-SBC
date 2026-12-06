@@ -1603,8 +1603,10 @@ class PlaybackPage(Page):
             choice = last if last in encoder.ENCODERS else "ac3"
         self.plays_note.setText("Switching…")
         QApplication.processEvents()
-        ok, msg = encoder.set_optical(choice, mirror=lambda on: (
-            self.card.has(C.OPTICAL_MIRROR) and self.card.set(C.OPTICAL_MIRROR, on)))
+        ok, msg = encoder.set_optical(
+            choice, mirror=lambda on: (
+                self.card.has(C.OPTICAL_MIRROR) and self.card.set(C.OPTICAL_MIRROR, on)),
+            restore=self.ctx.restore_encoder_profile)
         self.refresh()
         if not ok:
             self.plays_note.setText(msg)
@@ -4184,9 +4186,12 @@ class EncoderPage(Page):
     def _pick(self, i):
         mode = self.MODES[i][0]
         cur = self.ctx.settings["encoder"]
-        if mode == "off" and cur not in encoder.ENCODERS:
-            return              # no encoder already (Digital's effects loop is its own choice)
-        if mode == cur and (mode == "off" or encoder.active()):
+        if mode == "off" and cur == encoder.FX:
+            return              # Digital's effects loop is its own choice
+        if (mode == "off" and cur not in encoder.ENCODERS
+                and not self.ctx.encoder_stop_pending()):
+            return              # no encoder already
+        if mode == cur and (mode != "off" or not self.ctx.encoder_stop_pending()):
             return
         n = self.ctx.pw.nodes
         if mode != "off":
@@ -4201,31 +4206,22 @@ class EncoderPage(Page):
             self.card.set(C.OPTICAL_MIRROR, False)
         # Windows DDL/DTS is fed by the 5.1 mix; the ZxR switches to it
         # automatically (the AE-9 does not). Direct Stereo stays 2 ch: the
-        # driver refuses 6 ch there, so just encode 2.0. The switch goes
-        # through the applier, which pauses the encoder around the rebuild.
-        if mode in encoder.ENCODERS and C.is_zxr():
-            target = encoder.surround_profile(n, direct=C.direct_on(self.card))
-            if target:
-                encoder.remember_profile(n.card_profile(), target)
-                self.status.setText("Switching the card to 5.1…")
-                QApplication.processEvents()
-                self.ctx.set_stream_layout(True)
-        self.status.setText("Starting…" if mode != "off" else "Stopping…")
+        # driver refuses 6 ch there, so just encode 2.0. Context serializes
+        # the switch with the start and centralizes the stop/restore.
+        if mode != "off" and C.is_zxr() and not C.direct_on(self.card):
+            self.status.setText("Switching the card to 5.1…" if self.ctx._encoder_target()
+                                else "Starting…")
+        else:
+            self.status.setText("Starting…" if mode != "off" else "Stopping…")
         QApplication.processEvents()
-        ok, msg = encoder.set_mode(mode)
-        if ok and mode == "off":
-            self._restore_encoder_profile()
+        if mode == "off":
+            self.ctx.stop_encoder(mode, self._encoder_done)
+        else:
+            self.ctx.start_encoder(mode, self._encoder_done)
+
+    def _encoder_done(self, ok, msg):
         self.why.setText("" if ok else msg)
         self.refresh(keep_why=not ok)
-
-    def _restore_encoder_profile(self):
-        """Put back the profile the encoder found when it switched to 5.1."""
-        before = encoder.profile_to_restore(pipewire.Nodes())
-        encoder.forget_profile()
-        if before:
-            self.status.setText("Restoring the card profile…")
-            QApplication.processEvents()
-            self.ctx.set_card_profile(before, "Restore card profile")
 
     def _dts_option(self, key, value):
         self.ctx.settings[key] = value

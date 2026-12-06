@@ -31,6 +31,8 @@ class Change:
     min_ms: int = 4000               # always wait at least this long afterwards
     settled: Optional[Callable[[], bool]] = None   # True once the card looks settled
     needed: Optional[Callable[[], bool]] = None    # checked when its turn comes; False = skip
+    on_run: Optional[Callable[[bool], None]] = None   # ran (True) or skipped/replaced (False)
+    on_done: Optional[Callable[[bool], None]] = None  # settled (True) / skipped or timed out
     started: float = field(default=0.0)
 
 
@@ -57,8 +59,37 @@ class Applier(QObject):
         then run inside the same notice."""
         self._followups.append(fn)
 
+    def once_idle(self, fn):
+        """Run fn() once, when the queue next empties."""
+        def call():
+            try:
+                self._followups.remove(call)
+            except ValueError:
+                pass
+            fn()
+        self._followups.append(call)
+
+    def cancel(self, key):
+        """Drop changes of this key that haven't started yet. Their callbacks
+        see a False run (and a False done) so a cancelled start can't fire."""
+        dropped = [c for c in self._queue if c.key == key]
+        self._queue = [c for c in self._queue if c.key != key]
+        for c in dropped:
+            self._notify(c, False, False)
+        return bool(dropped)
+
+    @staticmethod
+    def _notify(change, ran, done):
+        if change.on_run:
+            change.on_run(ran)
+        if change.on_done:
+            change.on_done(done)
+
     def submit(self, change):
+        dropped = [c for c in self._queue if c.key == change.key]
         self._queue = [c for c in self._queue if c.key != change.key]
+        for c in dropped:
+            self._notify(c, False, False)
         self._queue.append(change)
         if not self.busy:
             self._done = 0
@@ -76,6 +107,7 @@ class Applier(QObject):
             return
         c = self._current = self._queue.pop(0)
         if c.needed is not None and not c.needed():
+            self._notify(c, False, False)
             self._next()   # nothing to do any more (e.g. a later pick undid it)
             return
         self._done += 1
@@ -83,6 +115,12 @@ class Applier(QObject):
         c.started = time.monotonic()
         try:
             c.run()
+        except BaseException:
+            self._notify(c, False, False)
+            raise
+        else:
+            if c.on_run:
+                c.on_run(True)
         finally:
             self._refresh()
             self._poll.start()
@@ -103,4 +141,6 @@ class Applier(QObject):
                 ok = True
         if ok or elapsed >= MAX_MS * TIME_SCALE:
             self._poll.stop()
+            if c.on_done:
+                c.on_done(ok)
             self._next()

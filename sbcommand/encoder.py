@@ -136,36 +136,13 @@ def active():
     return _run("systemctl", "--user", "is-active", "--quiet", UNIT)[0] == 0
 
 
-def ensure_surround_source():
-    """Switch to the 5.1 duplex profile when the card is on a stereo profile.
-
-    The ZxR/AE-9 expose the 6-channel What U Hear only in that profile.  The
-    Windows encoder is fed by the 5.1 mix, so starting AC-3/DTS must select
-    it first; the app/ctl call this before enabling the service.  Returns
-    True when the 6-channel source is available (or the card is already on
-    the 5.1 profile), False when the profile could not be switched.
-    """
-    if not C.feature("encoder_51", True):
-        return True
-    n = pipewire.Nodes()
-    if n.what_u_hear_51:
-        return True
-    target = surround_profile(n)
-    if not target:
-        return True                      # already 5.1, or nothing to switch
-    if not pipewire.set_card_profile(n, target):
-        return False
-    for _ in range(30):
-        time.sleep(0.1)
-        if pipewire.Nodes().what_u_hear_51:
-            return True
-    return False
-
-
-def set_mode(mode):
+def set_mode(mode, restore=None):
     """Pick what the service runs: "off", "fx" (the effects loop), "ac3" or
     "dts". Saved, and the service is (re)started and enabled for login, or
-    stopped and disabled. Returns (ok, message)."""
+    stopped and disabled. Every stop goes through here and restores the card
+    profile saved by the automatic 5.1 switch: `restore` is called after the
+    service stops (the page passes an asynchronous one; the default does it
+    in place). Returns (ok, message)."""
     if mode != "off" and mode not in MODES:
         return False, f"encoder: off, {', '.join(MODES)}"
     if mode != "off":
@@ -176,13 +153,17 @@ def set_mode(mode):
     settings["encoder"] = mode
     if mode in ENCODERS:
         settings["encoder_last"] = mode
-    if mode == "off":
-        _run("systemctl", "--user", "disable", "--now", UNIT, timeout=15)
-        return True, ""
-    _run("systemctl", "--user", "enable", UNIT)
-    rc, _ = _run("systemctl", "--user", "restart", UNIT, timeout=15)
-    return (rc == 0), ("" if rc == 0 else "The encoder service didn't start; "
-                       "see journalctl --user -u " + UNIT)
+    if mode != "off":
+        _run("systemctl", "--user", "enable", UNIT)
+        rc, _ = _run("systemctl", "--user", "restart", UNIT, timeout=15)
+        return (rc == 0), ("" if rc == 0 else "The encoder service didn't start; "
+                           "see journalctl --user -u " + UNIT)
+    _run("systemctl", "--user", "disable", "--now", UNIT, timeout=15)
+    if restore is not None:
+        restore()
+    else:
+        restore_profile()
+    return True, ""
 
 
 def source(nodes):
@@ -215,20 +196,32 @@ def surround_profile(nodes, direct=False):
 ENCODER_PROFILE = "encoder_profile"     # [before, after] for the automatic 5.1 switch
 
 
+def saved_profile():
+    """The remembered [before, after] pair, or None."""
+    saved = config.Settings()[ENCODER_PROFILE]
+    if isinstance(saved, (list, tuple)) and len(saved) == 2:
+        before, after = saved
+        if before and after and before != after:
+            return before, after
+    return None
+
+
 def remember_profile(before, after):
     """Remember what to put back after the automatic switch to 5.1."""
     if before and after and before != after:
         config.Settings()[ENCODER_PROFILE] = [before, after]
 
 
-def profile_to_restore(nodes):
+def profile_to_restore(nodes, assume_after=None):
     """The card profile saved before an automatic 5.1 switch, if the card is
-    still on the profile that switch chose; else None."""
-    saved = config.Settings()[ENCODER_PROFILE]
-    if not (isinstance(saved, (list, tuple)) and len(saved) == 2):
+    still (or just became, before the next snapshot: `assume_after`) the
+    profile that switch chose; else None."""
+    pair = saved_profile()
+    if not pair:
         return None
-    before, after = saved
-    if before and after and nodes.card_profile() == after and before in nodes.card_profiles():
+    before, after = pair
+    current = assume_after if assume_after is not None else nodes.card_profile()
+    if current == after and before in nodes.card_profiles():
         return before
     return None
 
@@ -236,6 +229,23 @@ def profile_to_restore(nodes):
 def forget_profile():
     """Drop the saved before/after pair once restored (or abandoned)."""
     config.Settings()[ENCODER_PROFILE] = None
+
+
+def restore_profile(nodes=None, switch=None):
+    """Put back the profile saved by the automatic 5.1 switch. A pair that no
+    longer applies (the card moved, or the profile is gone) is dropped
+    deliberately. `switch(name)` does the change; returns True when a profile
+    was restored."""
+    nodes = nodes if nodes is not None else pipewire.Nodes()
+    before = profile_to_restore(nodes)
+    if before:
+        if switch is None:
+            switch = lambda name: pipewire.set_card_profile(nodes, name)
+        if not switch(before):
+            return False                 # keep the pair for the next stop
+    if saved_profile() is not None:
+        forget_profile()
+    return bool(before)
 
 
 # --- Playback > Digital's "Optical out plays" ------------------------------------
@@ -261,17 +271,18 @@ def set_mirror(on):
         m.close()
 
 
-def set_optical(choice, mirror=set_mirror):
+def set_optical(choice, mirror=set_mirror, restore=None):
     """What optical out plays, one of CHOICES: its own output, the mirror of
     the main output, the main output with effects (the loop), or an encoder.
     Each turns the others off. `mirror` sets the driver's mirror switch (the
-    app passes its own). Returns (ok, message)."""
+    app passes its own); `restore` is the stop path's profile restore (see
+    set_mode). Returns (ok, message)."""
     if choice not in CHOICES:
         return False, f"optical: {', '.join(CHOICES)}"
     service = choice if choice in MODES else "off"
     if choice != "mirror":
         mirror(False)           # first: a stopping loop mustn't hand over to the mirror
-    ok, msg = set_mode(service)
+    ok, msg = set_mode(service, restore=restore)
     if ok and choice == "mirror":
         mirror(True)
     return ok, msg

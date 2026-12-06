@@ -68,6 +68,14 @@ class Context(QObject):
         self._sink_before = None       # the AE-9 output before the switch
         self._zxr_profile_before = None  # the ZxR's processed profile before Direct
         self.pw.updated.connect(self._keep_default)
+        # the encoder's automatic 5.1 switch and its restore are one state
+        # machine, whichever page (Encoder, Digital) or ctl stops it
+        self._encoder_token = 0
+        self._encoder_starting = None   # a mode waiting for the profile switch
+        self._encoder_after = None      # profile the switch just chose
+        self._encoder_restore_pending = False
+        self._reconcile_waiting = False
+        QTimer.singleShot(0, self.reconcile_encoder_profile)
 
     def rate_set(self):
         """The rates the card plays right now (Direct Mode, 5.1, driver options)."""
@@ -319,12 +327,18 @@ class Context(QObject):
                                    lambda: bool(pipewire.layout_profile(self.pw.nodes, surround))))
         return True
 
-    def set_card_profile(self, name, label="Card profile"):
+    def set_card_profile(self, name, label="Card profile", on_run=None, on_done=None,
+                         key="profile"):
         """Switch to a specific card profile through the applier. Used to put
         back the profile the encoder found before its automatic 5.1 switch.
-        False when there is nothing to switch."""
+        False when there is nothing to switch. on_run(ran) fires as the
+        switch runs (or is skipped/replaced); on_done(ok) once it settled."""
         n = self.pw.nodes
         if not name or name == n.card_profile() or name not in n.card_profiles():
+            if on_run:
+                on_run(False)
+            if on_done:
+                on_done(True)          # the wanted profile is already there
             return False
 
         def run():
@@ -337,10 +351,152 @@ class Context(QObject):
         def settled():
             return self.pw.nodes.card_profile() == name and self._sink_ok()
 
-        self.applier.submit(Change("profile", label, run, card_pace(5000), settled,
+        self.applier.submit(Change(key, label, run, card_pace(5000), settled,
                                    lambda: name in self.pw.nodes.card_profiles()
-                                   and self.pw.nodes.card_profile() != name))
+                                   and self.pw.nodes.card_profile() != name,
+                                   on_run, on_done))
         return True
+
+    # --- the encoder's automatic 5.1 switch (one start/stop state machine) ----
+    def _encoder_target(self):
+        if not (C.is_zxr() and C.feature("encoder_51", True)
+                and not C.direct_on(self.card)):
+            return None
+        return pipewire.layout_profile(self.pw.nodes, True)
+
+    def encoder_stop_pending(self):
+        """A stop still has something to cancel or restore."""
+        return (self._encoder_starting is not None
+                or self._encoder_restore_pending
+                or encoder.saved_profile() is not None)
+
+    def start_encoder(self, mode, done=None):
+        """Start an encoder through the one path: wait for any change still
+        settling, switch the ZxR to 5.1 (remembering the exact profile the
+        switch uses), then start. A stop meanwhile cancels the pending start
+        before it can run."""
+        self._encoder_token += 1
+        token = self._encoder_token
+        self._encoder_starting = mode
+        self._encoder_after = None
+        self.applier.cancel("encoder-profile")
+
+        def begin():
+            self._begin_encoder_start(mode, token, done)
+        if self.applier.busy:
+            self.applier.once_idle(begin)   # never start ahead of the switch
+        else:
+            begin()
+
+    def _begin_encoder_start(self, mode, token, done):
+        if token != self._encoder_token or self._encoder_starting != mode:
+            return
+        target = self._encoder_target()
+        if not target:
+            self._finish_encoder_start(mode, token, done)
+            return
+
+        def run():
+            n = self.pw.nodes
+            if target in n.card_profiles():
+                self._encoder_after = target
+                if n.card_profile() != target:
+                    encoder.remember_profile(n.card_profile(), target)
+                    if self.tone.running:
+                        self.tone.stop()
+                    self.switch_card_profile(n, target)
+
+        def settled():
+            return (token != self._encoder_token
+                    or (self.pw.nodes.card_profile() == target and self._sink_ok()))
+
+        def ran(ok):
+            if ok and token == self._encoder_token:
+                self._finish_encoder_start(mode, token, done)
+
+        self.applier.submit(Change(
+            "encoder-profile", "5.1 Stream", run, card_pace(5000), settled,
+            lambda: token == self._encoder_token, on_run=ran))
+
+    def _finish_encoder_start(self, mode, token, done):
+        if token != self._encoder_token or self._encoder_starting != mode:
+            return
+        self._encoder_starting = None
+        ok, msg = encoder.set_mode(mode, restore=self.restore_encoder_profile)
+        if done:
+            done(ok, msg)
+
+    def stop_encoder(self, mode="off", done=None):
+        """The single stop path: cancel a start still queued, stop, then
+        restore the saved profile (asynchronously through the applier)."""
+        self._encoder_token += 1
+        self._encoder_starting = None
+        self.applier.cancel("encoder-profile")
+        ok, msg = encoder.set_mode(mode, restore=self.restore_encoder_profile)
+        if done:
+            done(ok, msg)
+        return ok, msg
+
+    def restore_encoder_profile(self, done=None):
+        """Put back the profile saved by the automatic 5.1 switch. The pair is
+        kept until the restore has settled. `_encoder_after` covers the
+        snapshot lag right after the switch."""
+        n = self.pw.nodes
+        before = encoder.profile_to_restore(n, assume_after=self._encoder_after)
+        if not before:
+            if encoder.saved_profile() is not None:
+                encoder.forget_profile()    # stale: card moved or profile gone
+            self._encoder_after = None
+            self._encoder_restore_pending = False
+            if done:
+                done(False)
+            return False
+        self._encoder_restore_pending = True
+
+        def finished(ok):
+            self._encoder_restore_pending = False
+            if ok:
+                encoder.forget_profile()
+                self._encoder_after = None
+            if done:
+                done(ok)
+
+        self.set_card_profile(before, "Restore card profile", on_done=finished,
+                              key="encoder-profile")
+        return True
+
+    def reconcile_encoder_profile(self):
+        """At startup, settle a pair left by a crash/restart: restore it when
+        the card is still on the switch's profile and the encoder isn't
+        running, else drop it deliberately."""
+        n = self.pw.nodes
+        if not (n.device or n.sink):
+            if not self._reconcile_waiting:
+                self._reconcile_waiting = True
+                self.pw.updated.connect(self._reconcile_encoder_once)
+            return False
+        self._reconcile_waiting = False
+        pair = encoder.saved_profile()
+        if not pair:
+            return False
+        before, after = pair
+        if encoder.active():
+            return False                    # the encoder survived the restart
+        if before not in n.card_profiles() or after not in n.card_profiles():
+            encoder.forget_profile()
+            return False
+        if n.card_profile() != after:
+            encoder.forget_profile()        # the user moved the card: abandoned
+            return False
+        return self.restore_encoder_profile()
+
+    def _reconcile_encoder_once(self, *_):
+        try:
+            self.pw.updated.disconnect(self._reconcile_encoder_once)
+        except (RuntimeError, TypeError):
+            pass
+        self._reconcile_waiting = False
+        self.reconcile_encoder_profile()
 
     def set_bit_depth(self, k):
         items = self.card.items(C.BIT_DEPTH)

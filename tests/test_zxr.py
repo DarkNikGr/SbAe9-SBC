@@ -761,6 +761,130 @@ class EncoderAutoProfileTest(ZxrCase):
         self.assertIn("no DTS encoder", pg.why.text())
         self.assertFalse(S.ENCODER["active"])
 
+    def digital(self):
+        """Playback > Digital, with the driver's mirror switch present."""
+        S.PLAYBACK_PCMS.add(C.OPTICAL_OUT_PCM)
+        self.mixer.add_bool(C.OPTICAL_OUT, True)
+        self.mixer.add_bool(C.OPTICAL_MIRROR, False)
+        self.snapshot()
+        pg = S.AppTestCase.page(self, pages.PlaybackPage)
+        pg.show_tab(2)
+        S.process(20)
+        pg.refresh()
+        return pg
+
+    def test_output_only_profile_switches_and_restores_the_same_name(self):
+        """The switch keeps an output-only profile output-only (18c)."""
+        S.PW.set_profile("output:analog-stereo")
+        pg = self.page()
+        pg.group.button(1).click()                    # AC-3
+        self.assertEqual(S.PW.profile(), "output:analog-surround-51")
+        self.assertEqual(self.ctx.settings["encoder_profile"],
+                         ["output:analog-stereo", "output:analog-surround-51"])
+        pg.group.button(0).click()
+        self.settle()
+        self.assertEqual(S.PW.profile(), "output:analog-stereo")
+        self.assertIsNone(self.ctx.settings["encoder_profile"])
+
+    def test_digital_page_stop_restores(self):
+        """Stopping from Playback > Digital is a stop path too (18a)."""
+        pg = self.page()
+        pg.group.button(1).click()                    # AC-3
+        self.assertEqual(S.PW.profile(), S.SURROUND)
+        digital = self.digital()
+        digital._pick_plays(digital.plays.findData("own"))
+        self.assertFalse(S.ENCODER["active"])
+        self.settle()
+        self.assertEqual(S.PW.profile(), S.STEREO)
+        self.assertIsNone(self.ctx.settings["encoder_profile"])
+
+    def test_ctl_optical_own_and_mirror_restore(self):
+        """ctl optical own|mirror stop the encoder and restore (18a)."""
+        for choice in ("own", "mirror"):
+            with self.subTest(choice=choice):
+                code, out = self.ctl("encoder", "ac3")
+                self.assertEqual((code, out["ok"]), (0, True))
+                self.assertEqual(S.PW.profile(), S.SURROUND)
+                code, out = self.ctl("optical", choice)
+                self.assertEqual((code, out["ok"]), (0, True))
+                self.assertFalse(S.ENCODER["active"])
+                self.assertEqual(S.PW.profile(), S.STEREO)
+                self.assertIsNone(self.ctx.settings["encoder_profile"])
+
+    def _hold_applier(self):
+        """Keep one change unsettled so the next ones queue behind it."""
+        from sbcommand.applier import Change
+        self.ctx.applier.submit(Change("hold", "Hold", lambda: None, 10 ** 9))
+        self.assertTrue(self.ctx.applier.busy)
+
+    def _release_applier(self):
+        self.ctx.applier._current.min_ms = 0
+
+    def test_stop_while_the_switch_is_queued_leaves_stereo_and_no_pair(self):
+        """18b: stop before the queued switch runs must cancel the start."""
+        pg = self.page()
+        self._hold_applier()
+        pg.group.button(1).click()                    # AC-3, queued behind hold
+        self.assertEqual(S.PW.profile(), S.STEREO)
+        self.assertFalse(S.ENCODER["active"])
+        pg.group.button(0).click()                    # No Encoder, still queued
+        self._release_applier()
+        self.settle()
+        self.assertEqual(S.PW.profile(), S.STEREO)
+        self.assertFalse(S.ENCODER["active"])
+        self.assertIsNone(self.ctx.settings["encoder_profile"])
+
+    def test_start_waits_for_a_queued_switch(self):
+        pg = self.page()
+        self._hold_applier()
+        pg.group.button(1).click()                    # AC-3, queued behind hold
+        self.assertEqual(S.PW.profile(), S.STEREO)
+        self.assertFalse(S.ENCODER["active"])
+        self._release_applier()
+        self.settle()
+        self.assertEqual(S.PW.profile(), S.SURROUND)
+        self.assertTrue(S.ENCODER["active"])
+        self.assertEqual(self.ctx.settings["encoder_profile"], [S.STEREO, S.SURROUND])
+
+    def test_stop_during_the_switch_settle_restores_after_it(self):
+        """18b: the restore waits for the switch to settle, then puts it back."""
+        pg = self.page()
+        pg.group.button(1).click()                    # AC-3
+        self.assertEqual(S.PW.profile(), S.SURROUND)
+        self.assertTrue(self.ctx.applier.busy)        # still settling
+        pg.group.button(0).click()                    # No Encoder, immediately
+        self.assertFalse(S.ENCODER["active"])
+        self.settle()
+        self.assertEqual(S.PW.profile(), S.STEREO)
+        self.assertIsNone(self.ctx.settings["encoder_profile"])
+
+    def test_startup_reconciles_a_crashed_pair(self):
+        """18d: a pair left by a crash is put back at startup, deliberately."""
+        self.ctx.settings["encoder_profile"] = [S.STEREO, S.SURROUND]
+        S.PW.set_profile(S.SURROUND)
+        self.snapshot()
+        self.assertTrue(self.ctx.reconcile_encoder_profile())
+        self.settle()
+        self.assertEqual(S.PW.profile(), S.STEREO)
+        self.assertIsNone(self.ctx.settings["encoder_profile"])
+
+    def test_startup_drops_a_pair_when_the_card_moved(self):
+        self.ctx.settings["encoder_profile"] = [S.STEREO, S.SURROUND]
+        self.assertEqual(S.PW.profile(), S.STEREO)
+        self.snapshot()
+        self.assertFalse(self.ctx.reconcile_encoder_profile())
+        self.assertEqual(S.PW.profile(), S.STEREO)
+        self.assertIsNone(self.ctx.settings["encoder_profile"])
+
+    def test_startup_keeps_the_pair_while_the_encoder_runs(self):
+        self.ctx.settings["encoder_profile"] = [S.STEREO, S.SURROUND]
+        S.PW.set_profile(S.SURROUND)
+        S.ENCODER["active"] = True
+        self.snapshot()
+        self.assertFalse(self.ctx.reconcile_encoder_profile())
+        self.assertEqual(S.PW.profile(), S.SURROUND)
+        self.assertEqual(self.ctx.settings["encoder_profile"], [S.STEREO, S.SURROUND])
+
 class MixerEndpointsTest(ZxrCase):
     """The Windows Mixer's other rows: Digital Out/In and What U Hear."""
 

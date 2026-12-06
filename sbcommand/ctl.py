@@ -389,16 +389,13 @@ def main(argv):
                     n = pipewire.Nodes()
                     target = encoder.surround_profile(n)
                     if target:
-                        encoder.remember_profile(n.card_profile(), target)
+                        before = n.card_profile()
                         encoder.pause()
-                        pipewire.set_card_profile(n, target)
+                        if pipewire.set_card_profile(n, target):
+                            encoder.remember_profile(before, target)
+                # Every stop (encoder off, optical own/mirror/fx) restores the
+                # saved profile inside set_mode, so no path can forget it.
                 ok, msg = encoder.set_mode(arg)
-                if ok and arg == "off":
-                    n = pipewire.Nodes()
-                    before = encoder.profile_to_restore(n)
-                    encoder.forget_profile()
-                    if before:
-                        pipewire.set_card_profile(n, before)
             print(json.dumps({"ok": ok, "error": msg}))
             return 0 if ok else 1
         cmd, arg = argv[0], argv[1] if len(argv) > 1 else None
