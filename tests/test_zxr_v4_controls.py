@@ -9,6 +9,8 @@ same tests also cover older drivers that lack them (the widgets stay hidden).
 import unittest
 from unittest import mock
 
+from PySide6.QtCore import QObject, Signal
+
 import support as S
 from sbae9kit import mixer as alsa
 from sbcommand import card as C, ddl, pages
@@ -231,35 +233,65 @@ class HeadphoneJackTest(ZxrCase):
 class DdlBridgeTest(ZxrCase):
     def setUp(self):
         super().setUp()
+        test = self
         self.running = False
         self.fail_start = ""
         self.calls = []
         self._old_script = ddl.script
-        self._old_run = ddl._run
+        self._old_status = ddl.Status
+        self._old_action = ddl.Action
         ddl.script = lambda: "/usr/bin/zxr-ddl-bridge"
-        ddl._run = self.fake_run
-        self.addCleanup(setattr, ddl, "script", self._old_script)
-        self.addCleanup(setattr, ddl, "_run", self._old_run)
 
-    def fake_run(self, *args, timeout=5):
-        self.calls.append(args)
-        if "--status" in args:
-            if self.running:
-                return 0, "zxr-ddl-bridge: running (pid 123)\n", ""
-            return 3, "zxr-ddl-bridge: stopped\n", ""
-        if "--start" in args:
-            if self.fail_start:
-                return 1, "", self.fail_start + "\n"
-            self.running = True
-            return 0, "started zxr-ddl-bridge pid 123\n", ""
-        if "--stop" in args:
-            self.running = False
-            return 0, "stopped zxr-ddl-bridge\n", ""
-        return 1, "", "unexpected"
+        class FakeStatus(QObject):
+            done = Signal(bool, bool, str)
+
+            def __init__(self, parent=None):
+                super().__init__(parent)
+                self.busy = False
+
+            def request(self):
+                if ddl.script() is None:
+                    self.done.emit(False, False, "Not installed")
+                    return True
+                test.calls.append(("--status",))
+                self.done.emit(True, test.running,
+                               "running (pid 123)" if test.running else "stopped")
+                return True
+
+        class FakeAction(QObject):
+            done = Signal(bool, str)
+
+            def __init__(self, parent=None):
+                super().__init__(parent)
+                self.busy = False
+
+            def start_bridge(self, on):
+                test.calls.append(("--start", "--codec", "ac3") if on else ("--stop",))
+                if on and test.fail_start:
+                    self.done.emit(False, test.fail_start)
+                    return True
+                test.running = bool(on)
+                self.done.emit(True, "")
+                return True
+
+        ddl.Status = FakeStatus
+        ddl.Action = FakeAction
+        self.addCleanup(setattr, ddl, "script", self._old_script)
+        self.addCleanup(setattr, ddl, "Status", self._old_status)
+        self.addCleanup(setattr, ddl, "Action", self._old_action)
 
     def page(self):
         self.snapshot()
         return super().page(pages.EncoderPage)
+
+    def test_status_is_asked_in_the_background(self):
+        with mock.patch.object(ddl, "status", side_effect=AssertionError("blocking status")), \
+                mock.patch.object(ddl, "start", side_effect=AssertionError("blocking start")), \
+                mock.patch.object(ddl, "stop", side_effect=AssertionError("blocking stop")):
+            pg = self.page()
+            self.assertEqual(pg.ddl_lbl.text(), "stopped")
+            pg.ddl_switch.setChecked(True)
+            self.assertEqual(pg.ddl_lbl.text(), "running (pid 123)")
 
     def test_shows_status_and_does_not_start_by_itself(self):
         pg = self.page()
@@ -356,11 +388,9 @@ class DdlModuleTest(unittest.TestCase):
         ddl._run = lambda *a, **k: (1, "", "hw:ZxR,2 is BUSY\n")
         self.assertEqual(ddl.start(), (False, "hw:ZxR,2 is BUSY"))
 
-    def test_script_falls_back_to_the_development_tree(self):
-        with mock.patch.object(ddl.shutil, "which", return_value=None), \
-                mock.patch.object(ddl.os.path, "isfile", return_value=True), \
-                mock.patch.object(ddl.os, "access", return_value=True):
-            self.assertEqual(self._old_script(), ddl.FALLBACK)
+    def test_script_comes_from_path_only(self):
+        with mock.patch.object(ddl.shutil, "which", return_value=None):
+            self.assertIsNone(self._old_script())
 
 
 if __name__ == "__main__":

@@ -3983,7 +3983,7 @@ DDL_TIP = (
     "It captures 6-channel What U Hear, encodes AC-3 with ffmpeg and sends IEC 61937 "
     "to the optical passthrough PCM.\n\n"
     "It is never started automatically: this switch starts and stops it. The script "
-    "must be installed as zxr-ddl-bridge (or left at its development path).")
+    "must be installed in PATH as zxr-ddl-bridge.")
 
 
 # =====================================================================================
@@ -4088,6 +4088,12 @@ class EncoderPage(Page):
         db.addWidget(self.ddl_note)
         self.ddl_box.setVisible(False)
         self.lay.addWidget(self.ddl_box)
+        # the bridge's commands run in the background; the page never waits
+        self._ddl_status = ddl.Status(self)
+        self._ddl_status.done.connect(self._ddl_status_done)
+        self._ddl_action = ddl.Action(self)
+        self._ddl_action.done.connect(self._ddl_action_done)
+        self._ddl_note_keep = False
         # stereo card profile: 2.0 only, until the card plays a 5.1 stream
         self.surround_row = QWidget()
         sr = QHBoxLayout(self.surround_row)
@@ -4137,31 +4143,43 @@ class EncoderPage(Page):
         if not self.ddl_box.isVisible() or not ddl.script():
             return
         self.ddl_lbl.setText("Starting…" if on else "Stopping…")
-        QApplication.processEvents()
-        ok, msg = ddl.start() if on else ddl.stop()
-        self._refresh_ddl(keep_note=not ok)
-        if not ok:
-            self.ddl_note.setText(msg)
+        self.ddl_switch.setEnabled(False)
+        self._ddl_action.start_bridge(on)
 
-    def _refresh_ddl(self, keep_note=False):
-        """Show the bridge's state and make the switch match it; never start."""
-        if not C.feature("ddl_bridge", False):
-            self.ddl_box.setVisible(False)
+    def _ddl_action_done(self, ok, msg):
+        self.ddl_switch.setEnabled(True)
+        if ok:
+            self._refresh_ddl()
             return
-        self.ddl_box.setVisible(True)
-        available, running, text = ddl.status()
-        self.ddl_switch.setEnabled(available)
+        self._refresh_ddl(keep_note=True)
+        self.ddl_note.setText(msg)
+
+    def _ddl_status_done(self, available, running, text):
+        if not C.feature("ddl_bridge", False):
+            return
+        self.ddl_switch.setEnabled(available and not self._ddl_action.busy)
         self.ddl_switch.setCheckedSilently(running if available else False)
         self.ddl_lbl.setText(text)
-        if keep_note:
+        if self._ddl_note_keep:
+            self._ddl_note_keep = False
             return
         if not available:
-            self.ddl_note.setText("Not installed: keep zxr-ddl-bridge in PATH, or the "
-                                  "development script at " + ddl.FALLBACK + ".")
+            self.ddl_note.setText("Not installed: keep zxr-ddl-bridge in PATH.")
         elif running:
             self.ddl_note.setText("")
         else:
             self.ddl_note.setText("Stopped. This switch starts it; nothing starts it by itself.")
+
+    def _refresh_ddl(self, keep_note=False):
+        """Ask for the bridge's state; never start it."""
+        if not C.feature("ddl_bridge", False):
+            self.ddl_box.setVisible(False)
+            return
+        self.ddl_box.setVisible(True)
+        if self._ddl_action.busy or self._ddl_status.busy:
+            return
+        self._ddl_note_keep = self._ddl_note_keep or keep_note
+        self._ddl_status.request()
 
     def _pick(self, i):
         mode = self.MODES[i][0]
