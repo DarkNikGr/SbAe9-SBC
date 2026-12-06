@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox,
 
 from . import __version__
 from . import card as C
-from . import config, encoder, icons, pipewire, profiles
+from . import config, ddl, encoder, icons, pipewire, profiles
 from . import theme as T
 from .widgets import (TabBar, Dial, EffectControl, EqGraph, LevelBar, PaletteCard, ProfileCarousel, Segmented,
                       SpeakerDiagram, Throttle, ToggleSwitch, VolumeRow, label)
@@ -1095,6 +1095,11 @@ class PlaybackPage(Page):
             self.hp_sub.setText("Headphone jack: plugged in" if plugged
                                 else "Headphone jack: nothing plugged in")
             self.hp_sub.setToolTip(headphones_tip())
+        elif self.card.has(C.HP_JACK):
+            # read-only pin sense (wave 4): never switches the output
+            self.hp_sub.setText("Headphone Jack: " + (
+                "Plugged" if self.card.get(C.HP_JACK) else "Unplugged"))
+            self.hp_sub.setToolTip(HP_JACK_TIP)
         elif self.card.has(C.HU_PHONES):
             self.hp_sub.setText("3.5 mm jack: plugged in" if plugged else "3.5 mm jack: nothing plugged in")
             self.hp_sub.setToolTip("Only the head unit's 3.5 mm headphone jack reports plugs, "
@@ -2090,6 +2095,10 @@ def headphones_tip():
         return HEADPHONES_TIP
     return ("The card's headphone jack. Nothing in the headphones? "
             "Check that Output is on Headphones.")
+HP_JACK_TIP = (
+    "Read-only: the driver reports whether headphones are plugged into the ACM jack. "
+    "It does not switch the output or mute the speakers; choose Speakers or Headphones "
+    "yourself with Output Select.")
 STREAM_TIP = ("Channels PipeWire sends to the card (its card profile). Picking 4.0, 4.1 or 5.1 "
               "speakers switches to the 5.1 stream, 2.0 or 2.1 back to stereo. The sound "
               "pauses for a moment while the stream reopens.")
@@ -2125,6 +2134,12 @@ FULL_RANGE_TIP = (
     "the subwoofer (with Bass Redirect on).\n\n"
     "It only applies to layouts with a sub (2.1, 4.1 and 5.1); 2.0 and 4.0 have no LFE "
     "channel to redirect to. The DSP does it, so it works with Direct Mode off.")
+SPEAKER_EQ_TIP = (
+    "Enables the driver's Speaker EQ bypass bit only. This is not a preset or a "
+    "\"Fine-tuned for\" speaker-type picker: Creative's Windows curves are not in the "
+    "extracted data, so the driver exposes no Headphones/Built-in/External presets. "
+    "Enabling it may be inaudible or may use the firmware default; the DSP does it, so "
+    "it works with Direct Mode off.")
 CALIBRATION_TIP = (
     "Level raises or lowers one speaker, from -12 to +12 dB, to even out a setup where "
     "some speakers are louder than others.\n\n"
@@ -2231,6 +2246,21 @@ class SpeakerSetup(QWidget):
         fr.addStretch()
         bl.addWidget(self.full_range_row)
         self.full_range_row.setVisible(False)
+
+        # speaker EQ: the driver's enable/bypass bit, not a "Fine-tuned for"
+        # preset picker (the Windows curves are not exposed)
+        self.speaker_eq_row = QWidget()
+        er = QHBoxLayout(self.speaker_eq_row)
+        er.setContentsMargins(0, 0, 0, 0)
+        er.setSpacing(12)
+        self.speaker_eq = QCheckBox("Speaker EQ (enable)")
+        self.speaker_eq.setToolTip(SPEAKER_EQ_TIP)
+        self.speaker_eq.toggled.connect(lambda on: self.card.set(C.SPEAKER_EQ, on))
+        er.addWidget(self.speaker_eq)
+        er.addWidget(info_button(SPEAKER_EQ_TIP))
+        er.addStretch()
+        bl.addWidget(self.speaker_eq_row)
+        self.speaker_eq_row.setVisible(False)
 
         # calibration
         bl.addSpacing(8)
@@ -2353,6 +2383,7 @@ class SpeakerSetup(QWidget):
         self.box.setEnabled(live)
 
         cfg = card.get_item(C.SPEAKER_CFG) or "2.1"
+        lfe = cfg.endswith(".1")
         on = bool(card.get(C.BASS_REDIRECT))
         self.redirect.setCheckedSilently(on)
         self.redirect_grid.setEnabled(on)
@@ -2365,7 +2396,14 @@ class SpeakerSetup(QWidget):
         self.xover_val.setText(f"{hz} Hz")
         k = self.spk_type.findData(hz)
         self.spk_type.setCurrentIndex(k if k >= 0 else self.spk_type.count() - 1)
-        self.sub_boost.setVisible(card.has(C.BASS_SUB_BOOST) or card.has(C.BASS_SUB_GAIN_OLD))
+        # subwoofer boost belongs with the sub: only an LFE layout has one
+        has_boost = card.has(C.BASS_SUB_BOOST) or card.has(C.BASS_SUB_GAIN_OLD)
+        self.sub_boost.setVisible(has_boost and lfe)
+        self.sub_boost.setEnabled(lfe)
+        self.sub_boost.setToolTip(
+            "Creative's Bass Management \"Subwoofer Gain\": turns up the bass redirected "
+            "to the subwoofer." if lfe else
+            f"Not in your {cfg} Speaker Config: no subwoofer to boost.")
         self.sub_boost.blockSignals(True)
         self.sub_boost.setChecked(self._sub_boost_on())
         self.sub_boost.blockSignals(False)
@@ -2373,7 +2411,6 @@ class SpeakerSetup(QWidget):
         # layout (2.1/4.1/5.1) uses them
         has_full = card.has(C.FULL_RANGE_FRONT) or card.has(C.FULL_RANGE_REAR)
         self.full_range_row.setVisible(has_full)
-        lfe = cfg.endswith(".1")
         for w, name in ((self.full_front, C.FULL_RANGE_FRONT),
                         (self.full_rear, C.FULL_RANGE_REAR)):
             has_one = card.has(name)
@@ -2384,6 +2421,16 @@ class SpeakerSetup(QWidget):
             w.blockSignals(False)
             w.setToolTip(FULL_RANGE_TIP if lfe else
                          FULL_RANGE_TIP + f"\n\nNot in your {cfg} Speaker Config: no sub.")
+
+        has_eq = card.has(C.SPEAKER_EQ)
+        self.speaker_eq_row.setVisible(has_eq)
+        if has_eq:
+            self.speaker_eq.setEnabled(live)
+            self.speaker_eq.blockSignals(True)
+            self.speaker_eq.setChecked(bool(card.get(C.SPEAKER_EQ, False)))
+            self.speaker_eq.blockSignals(False)
+            self.speaker_eq.setToolTip(SPEAKER_EQ_TIP if live else
+                                       SPEAKER_EQ_TIP + "\n\nIt is used with Direct Mode off.")
 
         used = CONFIG_CHANNELS.get(cfg, C.SPEAKER_CHANNELS)
         for ch, (name, lvl, lvl_val, dist, delay) in self.rows.items():
@@ -2964,7 +3011,24 @@ class RecordingPage(Page):
         lr.addWidget(self.listen_lbl)
         lr.addStretch()
         g.addLayout(lr, 4, 1, 1, 2)
-        g.addWidget(label("Quality"), 5, 0)
+        # Wave-4 ZxR: the monitor level follows the monitor switch.
+        self.mon_level_lbl = label("Monitor level")
+        g.addWidget(self.mon_level_lbl, 5, 0)
+        mr = QHBoxLayout()
+        mr.setSpacing(10)
+        self.mon_level = QSlider(Qt.Horizontal)
+        self.mon_level.setMinimumWidth(180)
+        self.mon_level.valueChanged.connect(Throttle(
+            lambda v: self.card.set(C.MIC_MONITOR_VOL, int(v)), 60))
+        mr.addWidget(self.mon_level)
+        self.mon_level_val = label("", "muted")
+        self.mon_level_val.setMinimumWidth(40)
+        mr.addWidget(self.mon_level_val)
+        mr.addStretch()
+        g.addLayout(mr, 5, 1, 1, 2)
+        for w in (self.mon_level_lbl, self.mon_level, self.mon_level_val):
+            w.setVisible(False)
+        g.addWidget(label("Quality"), 6, 0)
         qr = QHBoxLayout()
         qr.setSpacing(10)
         self.mic_rate = QComboBox()
@@ -2986,13 +3050,13 @@ class RecordingPage(Page):
             "32-bit gives full 32-bit samples from the card's DSP; it sounds the same as "
             "24-bit in practice. It applies from the next recording."))
         qr.addStretch()
-        g.addLayout(qr, 5, 1, 1, 2)
+        g.addLayout(qr, 6, 1, 1, 2)
         self.mic_now = label("", "muted")
-        g.addWidget(self.mic_now, 6, 1, 1, 2)
+        g.addWidget(self.mic_now, 7, 1, 1, 2)
         # Phantom power: a button on drivers that can switch it, else just its state.
         # Always the live state: the app never turns it on by itself.
         self.phantom_lbl = label("Phantom")
-        g.addWidget(self.phantom_lbl, 7, 0)
+        g.addWidget(self.phantom_lbl, 8, 0)
         pr = QHBoxLayout()
         pr.setSpacing(12)
         self.phantom_btn = QPushButton("Phantom Power 48V")
@@ -3005,10 +3069,10 @@ class RecordingPage(Page):
         self.phantom.setToolTip(PHANTOM_TIP)
         pr.addWidget(self.phantom)
         pr.addStretch()
-        g.addLayout(pr, 7, 1, 1, 2)
+        g.addLayout(pr, 9, 1, 1, 2)
         self.phantom_note = label("", "muted", wrap=True)
         self.phantom_note.setStyleSheet(f"color:{T.DANGER};")
-        g.addWidget(self.phantom_note, 8, 1, 1, 2)
+        g.addWidget(self.phantom_note, 10, 1, 1, 2)
         for w in (self.phantom_lbl, self.phantom_btn, self.phantom, self.phantom_note):
             w.setVisible(False)
         self._phantom_armed = False
@@ -3318,12 +3382,14 @@ class RecordingPage(Page):
             if on and not C.dsp_path_ready():
                 self._warm_dsp_path()
             self._refresh_listen()
+            self._refresh_monitor_level()
             return
         n = self.ctx.pw.nodes
         if on and n.source:
             self.ctx.monitor.start(n.source["name"])
         else:
             self.ctx.monitor.stop()
+        self._refresh_monitor_level()
 
     def _warm_dsp_path(self):
         """The card's monitor is silent until a playback has run in DSP mode
@@ -3342,6 +3408,31 @@ class RecordingPage(Page):
         self._warm = QProcess(self)
         self._warm.start("pw-play", ["--target", n.sink["name"], "-P",
                                      C.for_card('{ node.description="AE-9 monitor setup (silence)" }'), path])
+
+    def _refresh_monitor_level(self):
+        """The ZxR's monitor level: visible only with its control, and usable
+        only while the card's monitor switch is on (and the DSP is in path)."""
+        has = self.card.present and self.card.has(C.MIC_MONITOR_VOL)
+        for w in (self.mon_level_lbl, self.mon_level, self.mon_level_val):
+            w.setVisible(has)
+        if not has:
+            return
+        c = self.card.control(C.MIC_MONITOR_VOL)
+        if c and (self.mon_level.minimum(), self.mon_level.maximum()) != (c.min, c.max):
+            self.mon_level.blockSignals(True)
+            self.mon_level.setRange(c.min, c.max)
+            self.mon_level.blockSignals(False)
+        level = int(self.card.get(C.MIC_MONITOR_VOL, self.mon_level.maximum()) or 0)
+        if not self.mon_level.isSliderDown():
+            self.mon_level.blockSignals(True)
+            self.mon_level.setValue(level)
+            self.mon_level.blockSignals(False)
+        self.mon_level_val.setText(str(level))
+        on = bool(self.card.get(C.MIC_MONITOR, False)) and not C.direct_on(self.card)
+        self.mon_level.setEnabled(on)
+        self.mon_level.setToolTip(
+            "How loud the card mixes the mic into the output (0..100). "
+            "The monitor switch above turns it on and off.")
 
     def _refresh_listen(self):
         card_mon = self._card_monitor()
@@ -3426,6 +3517,7 @@ class RecordingPage(Page):
             return
         self._refresh_phantom()
         self._refresh_listen()
+        self._refresh_monitor_level()
         self._refresh_jack()
         self.vc.refresh()
         self.mic_jack.setVisible(self.card.has(C.HU_MIC) or self.card.has(C.CARD_MIC))
@@ -3497,6 +3589,15 @@ class ScoutPage(Page):
         self.banner.setVisible(not self.card.dsp_active)
 
 
+DDL_TIP = (
+    "The user-space DDL bridge (zxr-ddl-bridge): the open equivalent of the Windows "
+    "Dolby Digital Live / DTS Connect signal path, not Creative's licensed encoder. "
+    "It captures 6-channel What U Hear, encodes AC-3 with ffmpeg and sends IEC 61937 "
+    "to the optical passthrough PCM.\n\n"
+    "It is never started automatically: this switch starts and stops it. The script "
+    "must be installed as zxr-ddl-bridge (or left at its development path).")
+
+
 # =====================================================================================
 class EncoderPage(Page):
     """Surround over one optical cable: the card's mix encoded to AC-3 or DTS
@@ -3540,6 +3641,29 @@ class EncoderPage(Page):
         self.why = label("", "hint", wrap=True)
         self.why.setStyleSheet(f"color:{T.DANGER};")
         self.lay.addWidget(self.why)
+        # wave-4 ZxR: the standalone DDL bridge (start/stop only, never automatic)
+        self.ddl_box = QWidget()
+        db = QVBoxLayout(self.ddl_box)
+        db.setContentsMargins(0, 8, 0, 0)
+        db.setSpacing(6)
+        dh = QHBoxLayout()
+        dh.addWidget(label("Cinematic (DDL bridge)", "sectionTitle"))
+        dh.addWidget(info_button(DDL_TIP))
+        dh.addStretch()
+        db.addLayout(dh)
+        dr = QHBoxLayout()
+        dr.setSpacing(12)
+        self.ddl_switch = ToggleSwitch()
+        self.ddl_switch.toggled.connect(self._ddl_toggled)
+        dr.addWidget(self.ddl_switch)
+        self.ddl_lbl = label("", "bigValue")
+        dr.addWidget(self.ddl_lbl)
+        dr.addStretch()
+        db.addLayout(dr)
+        self.ddl_note = label("", "hint", wrap=True)
+        db.addWidget(self.ddl_note)
+        self.ddl_box.setVisible(False)
+        self.lay.addWidget(self.ddl_box)
         # stereo card profile: 2.0 only, until the card plays a 5.1 stream
         self.surround_row = QWidget()
         sr = QHBoxLayout(self.surround_row)
@@ -3586,6 +3710,36 @@ class EncoderPage(Page):
     def hideEvent(self, e):
         super().hideEvent(e)
         self._timer.stop()
+
+    def _ddl_toggled(self, on):
+        if not self.ddl_box.isVisible() or not ddl.script():
+            return
+        self.ddl_lbl.setText("Starting…" if on else "Stopping…")
+        QApplication.processEvents()
+        ok, msg = ddl.start() if on else ddl.stop()
+        self._refresh_ddl(keep_note=not ok)
+        if not ok:
+            self.ddl_note.setText(msg)
+
+    def _refresh_ddl(self, keep_note=False):
+        """Show the bridge's state and make the switch match it; never start."""
+        if not C.feature("ddl_bridge", False):
+            self.ddl_box.setVisible(False)
+            return
+        self.ddl_box.setVisible(True)
+        available, running, text = ddl.status()
+        self.ddl_switch.setEnabled(available)
+        self.ddl_switch.setCheckedSilently(running if available else False)
+        self.ddl_lbl.setText(text)
+        if keep_note:
+            return
+        if not available:
+            self.ddl_note.setText("Not installed: keep zxr-ddl-bridge in PATH, or the "
+                                  "development script at " + ddl.FALLBACK + ".")
+        elif running:
+            self.ddl_note.setText("")
+        else:
+            self.ddl_note.setText("Stopped. This switch starts it; nothing starts it by itself.")
 
     def _pick(self, i):
         mode = self.MODES[i][0]
@@ -3653,6 +3807,7 @@ class EncoderPage(Page):
                 self.why.setStyleSheet(f"color:{T.DANGER};")
             self.why.setText(shown)
         self.surround_row.setVisible(bool(mode != "off" and ch == 2 and to_51))
+        self._refresh_ddl()
 
 
 class MixerPage(Page):

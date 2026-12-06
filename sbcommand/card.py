@@ -40,6 +40,7 @@ HU_PHANTOM = "Head Unit Phantom Power"         # 48 V on the XLR/TRS jack; writa
 HP_GAIN = "Headphone Gain"                       # Low / Normal / High (Windows' "Headphone Load")
 CARD_PHONES = "Card Headphone Headset-out Plugged"   # read-only: the card's headphone jack
 CARD_MIC = "Card Line-in Mic-in Plugged"             # read-only: the card's line-in / mic-in jack
+HP_JACK = "Headphone Jack"                           # read-only: the ZxR's ACM pin sense (wave 4)
 INPUT_SELECT = "Multipurpose Input Select"    # the AE-7 (driver 0.14): Microphone / Line-In;
                                               # EBUSY while recording
 # Older names of renamed controls: released drivers' (kept for good) and some
@@ -87,6 +88,10 @@ BASS_SUB_BOOST = "Bass Redirect Sub Boost Switch"  # on/off (driver 0.10.1+)
 # Driver 0.10.0 had the boost as a -12..+12 dB int by mistake (Creative's
 # BassManagement_SubwooferBoost is a bool): 0 = off, SUB_BOOST_OLD_ON = on.
 BASS_SUB_GAIN_OLD = "Bass Redirect Sub Gain Volume"
+# The ZxR's speaker EQ is the driver's enable/bypass bit only: Creative's
+# Windows "Fine-tuned for" curves are not in the extracted data, so the app
+# must not present this as a preset picker.
+SPEAKER_EQ = "Speaker EQ Switch"
 SUB_BOOST_OLD_ON = 6
 # The ZxR's full-range pairs: on keeps a pair's own bass, off redirects it to
 # the sub (only layouts with an LFE channel use them).
@@ -101,6 +106,7 @@ HP_PROFILE = "Headphone Profile"   # Off + SB Command's headphone models (newer 
 HP_VIRT = "Headphone Virtualization Switch"     # Virtual 7.1 on headphones (0.12.2)
 LINE_VIRT = "Line Out Virtualization Switch"    # the headphone mix on the RCA out (0.12.2)
 MIC_MONITOR = "Mic Monitor Playback Switch"     # the mic mixed in the DSP, no delay (0.12.2)
+MIC_MONITOR_VOL = "Mic Monitor Playback Volume"  # 0..100 (the ZxR's wave-4 control)
 # read-only (0.12.3): the monitor was on since the DSP loaded. After that, a Voice
 # Clarity recording made with the monitor off comes out broken until a power cycle.
 MIC_MONITOR_USED = "Mic Monitor Used Since Power-up"

@@ -41,6 +41,19 @@ driver ([SbAe9-Drv](https://github.com/3xHelix/SbAe9-Drv)).
 - ZxR: the DBpro's optical and RCA inputs are named and use PCM 3 and 6;
   they, and the optical-out controls, are hidden when the driver has no DBpro
   (it registers no DBpro PCMs without the daughterboard).
+- ZxR: the mic monitor has its driver level slider (`Mic Monitor Playback
+  Volume`, 0–100), usable while `Mic Monitor Playback Switch` is on.
+- ZxR: Bass Redirect has Creative's `Subwoofer boost` (the driver's
+  `Bass Redirect Sub Boost Switch`), shown only for layouts with a sub.
+- ZxR: Speaker Setup has the `Speaker EQ` enable/bypass switch. It is not a
+  "Fine-tuned for" preset picker: the Windows speaker-type curves are not in
+  the extracted data.
+- ZxR: the Headphones row shows the read-only `Headphone Jack` state
+  (Plugged / Unplugged). It does not switch the output: Output Select is
+  still manual, as on a default Windows install.
+- ZxR: the Encoder page has a start/stop switch for the `zxr-ddl-bridge`
+  user-space DDL/DTS bridge, with its live status. Nothing starts it
+  automatically, and the page says so when the script is not installed.
 
 ## 0.25.0 (2026-12-04)
 
