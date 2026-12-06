@@ -773,6 +773,15 @@ class EncoderAutoProfileTest(ZxrCase):
         pg.refresh()
         return pg
 
+    def test_existing_51_source_needs_no_profile_switch(self):
+        S.PW.add_input("alsa_input.pci-0000_06_00.0.what_u_hear_51",
+                       "ZxR What U Hear", 2, 995, False, True)
+        pg = self.page()
+        pg.group.button(1).click()                    # AC-3
+        self.assertEqual(S.PW.profile(), S.STEREO)
+        self.assertTrue(S.ENCODER["active"])
+        self.assertIsNone(self.ctx.settings["encoder_profile"])
+
     def test_output_only_profile_switches_and_restores_the_same_name(self):
         """The switch keeps an output-only profile output-only (18c)."""
         S.PW.set_profile("output:analog-stereo")

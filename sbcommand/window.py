@@ -362,7 +362,12 @@ class Context(QObject):
         if not (C.is_zxr() and C.feature("encoder_51", True)
                 and not C.direct_on(self.card)):
             return None
-        return pipewire.layout_profile(self.pw.nodes, True)
+        n = self.pw.nodes
+        if not encoder.surround_profile(n):
+            return None                     # already 5.1, or nothing to switch
+        # The exact name set_stream_layout() would use (an output-only
+        # profile stays output-only), not surround_profile()'s duplex name.
+        return pipewire.layout_profile(n, True)
 
     def encoder_stop_pending(self):
         """A stop still has something to cancel or restore."""
