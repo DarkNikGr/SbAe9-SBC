@@ -4232,6 +4232,15 @@ class MixerPage(Page):
         self.master.btn.setVisible(False)   # refresh() shows it with the card's switch
         g.addWidget(self.master, r, 1)
         r += 1
+        # The Windows Mixer's other output: the separate optical/S-PDIF PCM.
+        g.addWidget(label("Digital Audio (S/PDIF)"), r, 0)
+        self.digital_out = VolumeRow()
+        self.digital_out.valueChanged.connect(Throttle(
+            lambda v: self._endpoint_volume("optical_out", v), 60))
+        self.digital_out.muteToggled.connect(
+            lambda m: self._endpoint_mute("optical_out", m))
+        g.addWidget(self.digital_out, r, 1)
+        r += 1
         # one slider per PipeWire channel, like the desktop's own mixer; rows are
         # built once the sink's channel map is known
         g.addWidget(label("Channels"), r, 0, Qt.AlignTop)
@@ -4281,6 +4290,23 @@ class MixerPage(Page):
         xr.addWidget(self.xlr)
         xr.addStretch()
         g.addLayout(xr, r, 1)
+        r += 1
+        # The Windows Mixer's recording rows besides the microphone.
+        g.addWidget(label("Digital Audio (S/PDIF)"), r, 0)
+        self.digital_in = VolumeRow("mic", "mic-off")
+        self.digital_in.valueChanged.connect(Throttle(
+            lambda v: self._endpoint_volume("optical_in", v), 60))
+        self.digital_in.muteToggled.connect(
+            lambda m: self._endpoint_mute("optical_in", m))
+        g.addWidget(self.digital_in, r, 1)
+        r += 1
+        g.addWidget(label("What U Hear"), r, 0)
+        self.what_u_hear = VolumeRow("mic", "mic-off")
+        self.what_u_hear.valueChanged.connect(Throttle(
+            lambda v: self._endpoint_volume("what_u_hear", v), 60))
+        self.what_u_hear.muteToggled.connect(
+            lambda m: self._endpoint_mute("what_u_hear", m))
+        g.addWidget(self.what_u_hear, r, 1)
         g.setColumnStretch(1, 1)
         g.setColumnMinimumWidth(0, 130)
         box = QWidget()
@@ -4366,9 +4392,41 @@ class MixerPage(Page):
         if n.source:
             pipewire.set_mute(n.source["id"], muted)
 
+    def _endpoint_node(self, key):
+        """The PipeWire node of one of the Windows Mixer's other rows."""
+        return getattr(self.ctx.pw.nodes, key, None)
+
+    def _endpoint_volume(self, key, value):
+        node = self._endpoint_node(key)
+        if node:
+            self._pw_edit = time.monotonic()
+            # the desktop slider is cubic; VolumeRow gives 0..1
+            pipewire.set_volume(node["id"], max(0.0, min(1.0, value)) ** 3)
+
+    def _endpoint_mute(self, key, muted):
+        node = self._endpoint_node(key)
+        if node:
+            pipewire.set_mute(node["id"], muted)
+
+    def _refresh_endpoints(self):
+        if time.monotonic() - self._pw_edit < 3.5:
+            return
+        for key, row in (("optical_out", self.digital_out),
+                         ("optical_in", self.digital_in),
+                         ("what_u_hear", self.what_u_hear)):
+            node = self._endpoint_node(key)
+            row.setEnabled(bool(node))
+            if not node:
+                row.set_state(0, False, "not found")
+                continue
+            vol, muted = pipewire.get_volume(node["id"])
+            pct = max(0.0, vol) ** (1 / 3) if vol is not None else 0.0
+            row.set_state(pct, muted, f"{int(round(pct * 100))}%")
+
     def refresh(self):
         n = self.ctx.pw.nodes
         self._refresh_channels()
+        self._refresh_endpoints()
         if not self.card.present:
             return
         state = C.shown_output(self.card)

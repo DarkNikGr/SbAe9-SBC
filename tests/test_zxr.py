@@ -5,6 +5,7 @@ The card is a run-time model (sbcommand/zxr.py), so these tests run against
 tests/fixtures/zxr_controls.json with the fake sound tree.
 """
 
+import copy
 import io
 import json
 import errno
@@ -665,6 +666,45 @@ class CtlTest(ZxrCase):
         code, out = self.ctl("encoder", "off")
         self.assertEqual(code, 0)
         self.assertTrue(out["ok"])
+
+
+class MixerEndpointsTest(ZxrCase):
+    """The Windows Mixer's other rows: Digital Out/In and What U Hear."""
+
+    def add_node(self, media_class, name):
+        base = next(o for o in S.PW.objects
+                    if ((o.get("info") or {}).get("props") or {}).get("media.class") == media_class)
+        node = copy.deepcopy(base)
+        node["id"] = max(o["id"] for o in S.PW.objects) + 1
+        node["info"]["props"]["node.name"] = name
+        node["info"]["props"]["node.description"] = name
+        S.PW.objects.append(node)
+        return node
+
+    def test_rows_follow_the_nodes(self):
+        out = self.add_node("Audio/Sink", "alsa_output.ae9_optical")
+        inn = self.add_node("Audio/Source", "alsa_input.ae9_optical")
+        wuh = self.add_node("Audio/Source", "alsa_input.ae9_what_u_hear")
+        self.ctx.pw.refresh()
+        pg = self.page(pages.MixerPage)
+        self.assertTrue(pg.digital_out.isEnabled())
+        self.assertTrue(pg.digital_in.isEnabled())
+        self.assertTrue(pg.what_u_hear.isEnabled())
+
+        pg._endpoint_volume("optical_out", 0.5)
+        self.assertIn(("wpctl", "set-volume", str(out["id"]), "0.125"), S.PW.calls)
+        pg._endpoint_volume("optical_in", 1.0)
+        self.assertIn(("wpctl", "set-volume", str(inn["id"]), "1.000"), S.PW.calls)
+        pg._endpoint_mute("what_u_hear", True)
+        self.assertIn(("wpctl", "set-mute", str(wuh["id"]), "1"), S.PW.calls)
+
+    def test_rows_are_disabled_without_the_nodes(self):
+        pg = self.page(pages.MixerPage)
+        self.assertFalse(pg.digital_out.isEnabled())
+        self.assertFalse(pg.digital_in.isEnabled())
+        self.assertFalse(pg.what_u_hear.isEnabled())
+        pg._endpoint_volume("optical_out", 0.5)     # no node: nothing happens
+        pg._endpoint_mute("what_u_hear", True)
 
 
 class UiTest(ZxrCase):
