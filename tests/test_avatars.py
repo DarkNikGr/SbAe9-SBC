@@ -43,12 +43,27 @@ class AvatarTest(S.AppTestCase):
         texts = [a.text() for a in pg.menu.actions()]
         self.assertIn("Choose avatar…", texts)
         self.assertIn("Clear avatar", texts)
+        self.assertIn("Duplicate…", texts)
         with mock.patch.object(QFileDialog, "getOpenFileName", return_value=(path, "")):
             pg.choose_avatar()
         name = pg.ctx.settings["active_profile"]
         self.assertEqual(pg.ctx.settings["avatars"][name], path)
         pg.clear_avatar()
         self.assertNotIn(name, pg.ctx.settings["avatars"])
+
+    def test_duplicate_copies_the_profile_and_its_avatar(self):
+        path = self.image()
+        settings = config.Settings()
+        src = profiles.all_profiles(settings)[0]
+        profiles.set_avatar(settings, src["name"], path)
+        dup = profiles.duplicate(settings, src["name"], "My copy")
+        self.assertEqual(dup["name"], "My copy")
+        self.assertFalse(dup["builtin"])
+        self.assertEqual(dup["fx"], src["fx"])
+        self.assertEqual(settings["avatars"]["My copy"], path)
+        found = profiles.find(settings, "My copy")
+        self.assertFalse(found["builtin"])
+        self.assertEqual(found["avatar"], path)
 
     def test_missing_image_falls_back_to_the_art(self):
         settings = config.Settings()

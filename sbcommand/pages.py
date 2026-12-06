@@ -218,6 +218,7 @@ class SbxPage(Page):
         self.act_revert = self.menu.addAction("Revert", self.revert)
         self.menu.addSeparator()
         self.act_rename = self.menu.addAction("Rename…", self.rename)
+        self.menu.addAction("Duplicate…", self.duplicate)
         self.act_delete = self.menu.addAction("Delete", self.delete)
         self.menu.addSeparator()
         self.menu.addAction("Choose avatar…", self.choose_avatar)
@@ -323,6 +324,22 @@ class SbxPage(Page):
             self.ctx.settings["active_profile"] = new
             self.ctx.profile_changed.emit()
             self.refresh(force=True)
+
+    def duplicate(self):
+        p = self._active()
+        if not p:
+            return
+        new = self._ask_name("Duplicate profile", f"{p['name']} copy")
+        if not new or new == p["name"]:
+            return
+        if any(x["name"] == new for x in self.ctx.settings["profiles"]):
+            QMessageBox.warning(self, "Duplicate profile",
+                                f"“{new}” already exists. Pick another name.")
+            return
+        profiles.duplicate(self.ctx.settings, p["name"], new)
+        self.ctx.settings["active_profile"] = new
+        self.ctx.profile_changed.emit()
+        self.refresh(force=True)
 
     def delete(self):
         p = self._active()

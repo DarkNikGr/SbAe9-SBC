@@ -309,6 +309,25 @@ def save_user(settings, name, snap, art="custom"):
     return p
 
 
+def duplicate(settings, name, new_name):
+    """Copy a profile (built-in or user) into a new user profile."""
+    src = find(settings, name)
+    if not src:
+        return None
+    p = copy.deepcopy(src)
+    p["name"] = new_name
+    p["builtin"] = False
+    p["author"] = "Personal"
+    users = [x for x in settings["profiles"] if x["name"] != new_name]
+    users.append(p)
+    settings["profiles"] = users
+    avatars = dict(settings["avatars"] or {})
+    if avatars.get(name):
+        avatars[new_name] = avatars[name]
+        settings["avatars"] = avatars
+    return p
+
+
 def delete_user(settings, name):
     settings["profiles"] = [p for p in settings["profiles"] if p["name"] != name]
 
