@@ -98,7 +98,7 @@ SUB_BOOST_OLD_ON = 6
 FULL_RANGE_FRONT = "Full-Range Front Speakers"
 FULL_RANGE_REAR = "Full-Range Rear Speakers"
 SPEAKER_CHANNELS = ["Front L", "Front R", "Center", "Sub", "Rear L", "Rear R"]
-SPEAKER_TYPES = {"Tower": 80, "Desktop": 120}     # Windows sets the crossover from these
+SPEAKER_TYPES = {"Tower": 80, "Desktop": 120, "Bookshelf": 80}  # Windows sets the crossover from these
 CM_DELAY_MS = 0.0293867                           # the driver's delay per cm (sound at 340.29 m/s)
 
 
