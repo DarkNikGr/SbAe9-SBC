@@ -11,8 +11,8 @@ the PC. Here the same loop runs in user space:
   -> aplay to the separate optical output (hw:AE9,4, driver 0.12.0) with the
      S/PDIF non-audio bit set, so the receiver decodes it.
      On the ZxR the encoded stream goes to PCM 5 ("Sound Blaster ZxR DBpro Optical Passthrough"),
-     which the driver marks non-audio per stream; What U Hear there is
-     stereo, so the ZxR encoder sends 2.0, not 5.1.
+     which the driver marks non-audio per stream; the ZxR What U Hear now
+     exposes 5.1 (FL FR FC LFE RL RR), so the same 6-channel path works.
 
 It runs as the user service sbae9-sbc-encoder (install.sh installs it), so it
 keeps going with the app closed and comes back at login. The app never ships
@@ -136,6 +136,32 @@ def active():
     return _run("systemctl", "--user", "is-active", "--quiet", UNIT)[0] == 0
 
 
+def ensure_surround_source():
+    """Switch to the 5.1 duplex profile when the card is on a stereo profile.
+
+    The ZxR/AE-9 expose the 6-channel What U Hear only in that profile.  The
+    Windows encoder is fed by the 5.1 mix, so starting AC-3/DTS must select
+    it first; the app/ctl call this before enabling the service.  Returns
+    True when the 6-channel source is available (or the card is already on
+    the 5.1 profile), False when the profile could not be switched.
+    """
+    if not C.feature("encoder_51", True):
+        return True
+    n = pipewire.Nodes()
+    if n.what_u_hear_51:
+        return True
+    target = surround_profile(n)
+    if not target:
+        return True                      # already 5.1, or nothing to switch
+    if not pipewire.set_card_profile(n, target):
+        return False
+    for _ in range(30):
+        time.sleep(0.1)
+        if pipewire.Nodes().what_u_hear_51:
+            return True
+    return False
+
+
 def set_mode(mode):
     """Pick what the service runs: "off", "fx" (the effects loop), "ac3" or
     "dts". Saved, and the service is (re)started and enabled for login, or
@@ -163,7 +189,8 @@ def source(nodes):
     """(What U Hear node, channels) to encode from: the 6-channel source of the
     5.1 duplex profile, else the stereo one as 2.0 (never 6 ch from the stereo
     source: its channels 3-6 are only the DSP's upmix). (None, 2) if neither.
-    The ZxR has no 6-channel What U Hear, so it always encodes 2.0."""
+    The ZxR exposes 6-channel What U Hear in the 5.1 profile, so it encodes
+    5.1 like the AE-9."""
     if C.feature("encoder_51", True) and nodes.what_u_hear_51:
         return nodes.what_u_hear_51, 6
     return nodes.what_u_hear, 2
@@ -171,8 +198,8 @@ def source(nodes):
 
 def surround_profile(nodes):
     """The card profile that gives 5.1 What U Hear, when the card is on another
-    one that could switch to it; else None. Only the AE-9 has 6-channel What
-    U Hear; the ZxR's is stereo."""
+    one that could switch to it; else None. Both the AE-9 and the ZxR have
+    a 6-channel What U Hear mapping in their 5.1 profile."""
     if not C.feature("encoder_51", True):
         return None
     cur = nodes.card_profile() or ""

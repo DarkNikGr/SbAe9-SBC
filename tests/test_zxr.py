@@ -79,7 +79,7 @@ class DetectionTest(ZxrCase):
         self.assertTrue(C.feature("dsp_51_analog"))
         self.assertTrue(C.has_encoder())            # encoded on the PC to PCM 5
         self.assertEqual(C.feature("encoder_pcm"), 5)
-        self.assertFalse(C.feature("encoder_51"))   # What U Hear is stereo
+        self.assertTrue(C.feature("encoder_51"))    # What U Hear is 5.1 in the 5.1 profile
         self.assertFalse(C.has_native_dsd())
         self.assertFalse(C.has_head_unit())
         self.assertEqual(C.fixed_bits(), "24-bit")
@@ -619,11 +619,13 @@ class CtlTest(ZxrCase):
         self.assertEqual(encoder.optical_pcm(), "hw:ZxR,5")
         self.assertTrue(encoder.driver_sets_nonaudio())
         self.assertTrue(encoder.set_nonaudio(True))     # leaves PCM 4's flag alone
-        rec, enc, out = encoder.commands("ac3", "alsa_input.x.what_u_hear", 2)
+        rec, enc, out = encoder.commands("ac3", "alsa_input.x.what_u_hear_51", 6)
         self.assertIn("hw:ZxR,5", out)
-        self.assertIn("stereo", enc)                    # no 6-channel What U Hear
+        self.assertIn("5.1", enc)                       # 6-channel What U Hear
+        self.assertIn("FL,FR,FC,LFE,RL,RR", rec)
         self.assertIn("ac3", enc)
-        self.assertIsNone(encoder.surround_profile(pipewire.Nodes()))
+        self.assertEqual(encoder.surround_profile(pipewire.Nodes()),
+                         pipewire.SURROUND_DUPLEX)
         code, out = self.ctl("encoder", "off")
         self.assertEqual(code, 0)
         self.assertTrue(out["ok"])

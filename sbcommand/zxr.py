@@ -37,7 +37,7 @@ _FEATURES = {
     "lighting": False,
     "encoder": True,             # AC-3 / DTS encoded on the PC to PCM 5
     "encoder_pcm": 5,            # PCM 5 marks its own stream non-audio
-    "encoder_51": False,         # What U Hear is 48 kHz stereo only
+    "encoder_51": True,          # What U Hear is 48 kHz stereo or 5.1 (6 ch)
     "ddl_bridge": True,          # zxr-ddl-bridge: start/stop its user-space bridge
     "aux_in": False,
     "line_in": True,            # capture PCM 6 (DBpro rear RCA)
@@ -57,7 +57,7 @@ _FEATURES = {
     "dsp_rates": (44100, 48000, 88200, 96000),
     "direct_channels": 2,
     "mic_rates": (16000, 44100, 48000, 88200, 96000),
-    "whu_rates": (48000,),       # What U Hear is 48 kHz stereo
+    "whu_rates": (48000,),       # What U Hear is 48 kHz, stereo or 5.1
     "formats": None,
 }
 

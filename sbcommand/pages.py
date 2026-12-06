@@ -3893,11 +3893,9 @@ class EncoderPage(Page):
                "off (profiles load when every stream is stopped).\n") +
             "• It keeps running with this app closed and starts again at login, until you "
             "pick No Encoder.\n"
-            + ("• 5.1 needs the card on its 5.1 stream with the inputs on, and driver 0.12.1 or "
-               "newer; otherwise the encoder sends 2.0.\n" if C.feature("encoder_51", True) else
-               "• The ZxR's What U Hear is stereo, so the encoder sends 2.0. For 5.1, play a "
-               "pre-encoded AC-3/DTS file with ae9-optical-passthrough: its PCM 5 sets the "
-               "non-audio bit itself.\n")
+            + ("• 5.1 needs the card on its 5.1 stream with the inputs on; the ZxR's "
+               "What U Hear is 6-channel there, so the encoder sends 5.1.\n"
+               if C.feature("encoder_51", True) else "")
             + "• It uses your own ffmpeg (Fedora: ffmpeg-free) and needs driver 0.12.0 or newer.",
             "hint", wrap=True))
         self.lay.addStretch()
