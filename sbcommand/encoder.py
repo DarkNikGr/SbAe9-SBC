@@ -267,7 +267,17 @@ def resume():
 # --- inside the service --------------------------------------------------------
 def commands(mode, source, channels):
     """The three processes of the loop: capture, encode, play to optical."""
+    settings = config.Settings()
     layout = "5.1" if channels == 6 else "stereo"
+    filt = []
+    # Sound Blaster Command's DTS Connect page: DTS Neo:PC upmixes a stereo
+    # source to 5.1; Cinema/Music and Wide/Narrow shape the matrix.
+    if mode == "dts" and settings["dts_neopc"] and channels == 2:
+        width = max(0, min(100, int(settings["dts_width"])))
+        angle = 90 + int(round(width * 0.9))     # 90 (narrow) .. 180 (wide)
+        lfe = 1 if settings["dts_mode"] == "cinema" else 0
+        layout = "5.1"
+        filt = ["-af", f"surround=chl_out=5.1:angle={angle}:lfe={lfe}"]
     rec = ["pw-record"] + pipewire.raw_flag() + [
            "--target", source, "--rate", str(RATE), "--channels", str(channels),
            "--format", "s32", "-P", C.for_card('{ node.description="AE-9 encoder" node.dont-reconnect=true }')]
@@ -281,6 +291,7 @@ def commands(mode, source, channels):
             # raw samples on any PipeWire: --raw on 1.4+ (without it "-" gets a
             # Sun AU header); 1.0-1.2 have no --raw and write raw samples anyway
             "-f", "s32le", "-ar", str(RATE), "-ch_layout", layout, "-i", "-"]
+           + filt
            + ENCODERS[mode][2] + ["-flush_packets", "1", "-f", "spdif", "-"])
     out = ["aplay", "-q", "-D", optical_pcm(), "-f", "S16_LE", "-r", str(RATE), "-c", "2",
            "-t", "raw", "--buffer-time=100000", "-"]

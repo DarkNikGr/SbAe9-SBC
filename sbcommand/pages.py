@@ -3867,7 +3867,7 @@ class EncoderPage(Page):
         ("ac3", "AC-3 encoder",
          "Encodes everything the card plays into AC-3 (Dolby Digital compatible), 640 kbps, "
          "so a receiver decodes it over one optical cable."),
-        ("dts", "DTS encoder (experimental)",
+        ("dts", "DTS Connect (experimental)",
          "The same in DTS, through ffmpeg's experimental DTS encoder: it sounds a little "
          "worse than AC-3. For receivers that decode DTS but not AC-3."),
     ]
@@ -3891,6 +3891,42 @@ class EncoderPage(Page):
             g.setColumnStretch(1, 1)
             self.radios[mode], self.subs[mode] = r, sub
             self.lay.addWidget(w)
+        # DTS Connect sub-options (Windows: under the DTS entry only)
+        self.dts_box = QWidget()
+        db = QVBoxLayout(self.dts_box)
+        db.setContentsMargins(28, 0, 0, 6)
+        self.dts_neopc = QCheckBox("DTS Neo:PC (stereo → 5.1)")
+        self.dts_neopc.setToolTip("Upmix a stereo source to 5.1 before the DTS encoder, "
+                                  "as the Windows DTS Connect page does.")
+        self.dts_neopc.toggled.connect(lambda on: self._dts_option("dts_neopc", bool(on)))
+        db.addWidget(self.dts_neopc)
+        mr = QHBoxLayout()
+        self.dts_cinema = QRadioButton("Cinema")
+        self.dts_music = QRadioButton("Music")
+        self.dts_group = QButtonGroup(self)
+        self.dts_group.addButton(self.dts_cinema, 0)
+        self.dts_group.addButton(self.dts_music, 1)
+        self.dts_cinema.toggled.connect(
+            lambda on: on and self._dts_option("dts_mode", "cinema"))
+        self.dts_music.toggled.connect(
+            lambda on: on and self._dts_option("dts_mode", "music"))
+        mr.addWidget(self.dts_cinema)
+        mr.addWidget(self.dts_music)
+        mr.addStretch()
+        db.addLayout(mr)
+        wr = QHBoxLayout()
+        wr.addWidget(QLabel("Wide"))
+        self.dts_width = QSlider(Qt.Horizontal)
+        self.dts_width.setRange(0, 100)
+        self.dts_width.setFixedWidth(240)
+        self.dts_width.valueChanged.connect(
+            lambda v: self._dts_option("dts_width", int(v)))
+        wr.addWidget(self.dts_width)
+        wr.addWidget(QLabel("Narrow"))
+        wr.addStretch()
+        db.addLayout(wr)
+        self.dts_box.setVisible(False)
+        self.lay.addWidget(self.dts_box)
         self.group.idClicked.connect(self._pick)
         self.status = label("", "bigValue")
         self.lay.addSpacing(6)
@@ -4025,6 +4061,11 @@ class EncoderPage(Page):
         self.why.setText("" if ok else msg)
         self.refresh(keep_why=not ok)
 
+    def _dts_option(self, key, value):
+        self.ctx.settings[key] = value
+        if self.ctx.settings["encoder"] == "dts" and encoder.active():
+            encoder.set_mode("dts")
+
     def _to_surround(self):
         n = self.ctx.pw.nodes
         target = encoder.surround_profile(n)
@@ -4038,6 +4079,23 @@ class EncoderPage(Page):
         if mode not in self.radios:
             mode = "off"
         self.radios[mode].setChecked(True)
+        self.dts_box.setVisible(mode == "dts")
+        self.dts_neopc.blockSignals(True)
+        self.dts_neopc.setChecked(bool(self.ctx.settings["dts_neopc"]))
+        self.dts_neopc.blockSignals(False)
+        on = bool(self.ctx.settings["dts_neopc"])
+        self.dts_cinema.blockSignals(True)
+        self.dts_music.blockSignals(True)
+        self.dts_cinema.setChecked(self.ctx.settings["dts_mode"] == "cinema")
+        self.dts_music.setChecked(self.ctx.settings["dts_mode"] == "music")
+        self.dts_cinema.blockSignals(False)
+        self.dts_music.blockSignals(False)
+        self.dts_width.blockSignals(True)
+        self.dts_width.setValue(int(self.ctx.settings["dts_width"]))
+        self.dts_width.blockSignals(False)
+        self.dts_cinema.setEnabled(on)
+        self.dts_music.setEnabled(on)
+        self.dts_width.setEnabled(on)
         reasons = {m: encoder.missing(m, n) for m in encoder.ENCODERS}
         for m, why in reasons.items():
             self.radios[m].setEnabled(not why or m == mode)
