@@ -3370,7 +3370,7 @@ class RecordingPage(Page):
         # Phantom power: a button on drivers that can switch it, else just its state.
         # Always the live state: the app never turns it on by itself.
         self.phantom_lbl = label("Phantom")
-        g.addWidget(self.phantom_lbl, 8, 0)
+        g.addWidget(self.phantom_lbl, 9, 0)
         pr = QHBoxLayout()
         pr.setSpacing(12)
         self.phantom_btn = QPushButton("Phantom Power 48V")

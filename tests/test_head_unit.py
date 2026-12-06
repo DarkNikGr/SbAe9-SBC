@@ -222,6 +222,13 @@ class PhantomPowerTest(S.AppTestCase):
         S.process(20)
         self.assertTrue(pg.phantom.text().startswith("On"))
 
+    def test_label_sits_on_the_button_row(self):
+        pg = self.rec()
+        S.process(20)
+        lbl = pg.phantom_lbl.mapTo(pg, pg.phantom_lbl.rect().center()).y()
+        btn = pg.phantom_btn.mapTo(pg, pg.phantom_btn.rect().center()).y()
+        self.assertLess(abs(lbl - btn), 8)      # row 8 put the label above it
+
     def test_warning_first_cancel_writes_nothing(self):
         pg = self.rec()
         self.assertTrue(pg.phantom_btn.isVisible())
