@@ -210,6 +210,32 @@ def surround_profile(nodes):
     return pipewire.SURROUND_DUPLEX if pipewire.SURROUND_DUPLEX in nodes.card_profiles() else None
 
 
+ENCODER_PROFILE = "encoder_profile"     # [before, after] for the automatic 5.1 switch
+
+
+def remember_profile(before, after):
+    """Remember what to put back after the automatic switch to 5.1."""
+    if before and after and before != after:
+        config.Settings()[ENCODER_PROFILE] = [before, after]
+
+
+def profile_to_restore(nodes):
+    """The card profile saved before an automatic 5.1 switch, if the card is
+    still on the profile that switch chose; else None."""
+    saved = config.Settings()[ENCODER_PROFILE]
+    if not (isinstance(saved, (list, tuple)) and len(saved) == 2):
+        return None
+    before, after = saved
+    if before and after and nodes.card_profile() == after and before in nodes.card_profiles():
+        return before
+    return None
+
+
+def forget_profile():
+    """Drop the saved before/after pair once restored (or abandoned)."""
+    config.Settings()[ENCODER_PROFILE] = None
+
+
 # --- Playback > Digital's "Optical out plays" ------------------------------------
 CHOICES = ("own", "mirror", FX, "ac3", "dts")
 

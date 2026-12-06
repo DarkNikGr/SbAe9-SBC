@@ -72,6 +72,7 @@ DEFAULTS = {
     "glass_opacity": 70,     # percent, see theme.GLASS_RANGE
     "encoder": "off",        # optical out service: "off", "fx" (effects loop), "ac3" or "dts"
     "encoder_last": "ac3",   # the encoder last picked, for Playback > Digital's choice
+    "encoder_profile": None, # [before, after] card profiles around the automatic 5.1 switch
     "dts_neopc": False,      # DTS Connect: upmix stereo to 5.1 (DTS Neo:PC)
     "dts_mode": "cinema",    # DTS Neo:PC mode: "cinema" or "music"
     "dts_width": 50,         # DTS Neo:PC wide/narrow, 0..100
@@ -90,7 +91,7 @@ DEFAULTS = {
 # always were, at the top level, so its file and behaviour don't change; any
 # other card (an AE-7, a second AE-9 "AE9_1") gets its own entry in "cards",
 # starting from the defaults.
-PER_CARD = ("rate_mode", "quantum", "encoder", "encoder_last", "last_output")
+PER_CARD = ("rate_mode", "quantum", "encoder", "encoder_last", "last_output", "encoder_profile")
 TOP_LEVEL_CARD = "AE9"
 
 

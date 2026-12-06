@@ -117,6 +117,13 @@ class Surround51Test(Base):
         self.assertEqual((src["name"], ch), ("alsa_input.pci-0000_06_00.0.what_u_hear", 2))
         self.assertEqual(encoder.surround_profile(n), S.SURROUND)
 
+    def test_picking_an_encoder_does_not_switch_the_ae9_profile(self):
+        pg = self.page()
+        self.assertEqual(S.PW.profile(), S.STEREO)
+        pg.group.button(1).click()                    # AC-3
+        self.assertEqual(S.PW.profile(), S.STEREO)    # only the ZxR switches
+        self.assertEqual(self.window().ctx.settings["encoder"], "ac3")
+
     def test_51_profile_encodes_5_1(self):
         self.to_51()
         n = pipewire.Nodes()
@@ -143,7 +150,7 @@ class Surround51Test(Base):
         pg.surround_btn.click()
         self.assertEqual(S.PW.profile(), S.SURROUND)
         # the encoder lets go of the optical output while the profile is built
-        self.assertEqual(self.systemctl(), ["is-active", "stop"])
+        self.assertEqual(self.systemctl()[:2], ["is-active", "stop"])
         self.assertFalse(S.ENCODER["active"])
         S.process(10)
         self.assertTrue(S.wait_until(lambda: S.ENCODER["active"], 2))

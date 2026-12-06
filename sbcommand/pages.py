@@ -4170,27 +4170,43 @@ class EncoderPage(Page):
             return              # no encoder already (Digital's effects loop is its own choice)
         if mode == cur and (mode == "off" or encoder.active()):
             return
+        n = self.ctx.pw.nodes
+        if mode != "off":
+            # Before anything moves: no ffmpeg means no profile switch and no
+            # mirror write.
+            why = encoder.missing(mode, n)
+            if why:
+                self.why.setText(why)
+                self.refresh(keep_why=True)
+                return
         if mode != "off" and self.card.has(C.OPTICAL_MIRROR):
             self.card.set(C.OPTICAL_MIRROR, False)
-        # Windows DDL/DTS is fed by the 5.1 mix; make that automatic.  The
-        # profile switch is paused/resumed by the context (the encoder must
-        # not hold the optical PCM while the profile is rebuilt).
-        if mode in encoder.ENCODERS:
-            n = self.ctx.pw.nodes
+        # Windows DDL/DTS is fed by the 5.1 mix; the ZxR switches to it
+        # automatically (the AE-9 does not). The switch goes through the
+        # applier, which pauses the encoder around the rebuild.
+        if mode in encoder.ENCODERS and C.is_zxr():
             target = encoder.surround_profile(n)
             if target:
+                encoder.remember_profile(n.card_profile(), target)
                 self.status.setText("Switching the card to 5.1…")
                 QApplication.processEvents()
-                if not self.ctx.switch_card_profile(n, target):
-                    self.why.setText("Could not switch the card to the 5.1 profile; "
-                                     "the encoder would send 2.0.")
-                    self.refresh(keep_why=True)
-                    return
+                self.ctx.set_stream_layout(True)
         self.status.setText("Starting…" if mode != "off" else "Stopping…")
         QApplication.processEvents()
         ok, msg = encoder.set_mode(mode)
+        if ok and mode == "off":
+            self._restore_encoder_profile()
         self.why.setText("" if ok else msg)
         self.refresh(keep_why=not ok)
+
+    def _restore_encoder_profile(self):
+        """Put back the profile the encoder found when it switched to 5.1."""
+        before = encoder.profile_to_restore(pipewire.Nodes())
+        encoder.forget_profile()
+        if before:
+            self.status.setText("Restoring the card profile…")
+            QApplication.processEvents()
+            self.ctx.set_card_profile(before, "Restore card profile")
 
     def _dts_option(self, key, value):
         self.ctx.settings[key] = value
@@ -4200,8 +4216,7 @@ class EncoderPage(Page):
     def _to_surround(self):
         n = self.ctx.pw.nodes
         target = encoder.surround_profile(n)
-        if target and self.ctx.switch_card_profile(n, target):
-            # the encoder starts again on the 6-channel source
+        if target and self.ctx.set_stream_layout(True):
             self.status.setText("Switching the card to 5.1…")
 
     def refresh(self, keep_why=False):

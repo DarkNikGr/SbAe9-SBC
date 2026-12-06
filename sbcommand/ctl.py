@@ -381,12 +381,23 @@ def main(argv):
             elif arg == encoder.FX:
                 ok, msg = False, "encoder: off, ac3, dts (the effects loop is ctl optical fx)"
             else:
-                if arg in encoder.ENCODERS and C.feature("encoder_51", True):
+                # Only the ZxR switches to 5.1 automatically. Check ffmpeg
+                # first, then pause the encoder before rebuilding the profile.
+                if (arg in encoder.ENCODERS and C.is_zxr()
+                        and not encoder.missing(arg)):
                     n = pipewire.Nodes()
                     target = encoder.surround_profile(n)
                     if target:
+                        encoder.remember_profile(n.card_profile(), target)
+                        encoder.pause()
                         pipewire.set_card_profile(n, target)
                 ok, msg = encoder.set_mode(arg)
+                if ok and arg == "off":
+                    n = pipewire.Nodes()
+                    before = encoder.profile_to_restore(n)
+                    encoder.forget_profile()
+                    if before:
+                        pipewire.set_card_profile(n, before)
             print(json.dumps({"ok": ok, "error": msg}))
             return 0 if ok else 1
         cmd, arg = argv[0], argv[1] if len(argv) > 1 else None

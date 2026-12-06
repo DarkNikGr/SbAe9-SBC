@@ -319,6 +319,29 @@ class Context(QObject):
                                    lambda: bool(pipewire.layout_profile(self.pw.nodes, surround))))
         return True
 
+    def set_card_profile(self, name, label="Card profile"):
+        """Switch to a specific card profile through the applier. Used to put
+        back the profile the encoder found before its automatic 5.1 switch.
+        False when there is nothing to switch."""
+        n = self.pw.nodes
+        if not name or name == n.card_profile() or name not in n.card_profiles():
+            return False
+
+        def run():
+            n = self.pw.nodes
+            if name in n.card_profiles():
+                if self.tone.running:
+                    self.tone.stop()
+                self.switch_card_profile(n, name)
+
+        def settled():
+            return self.pw.nodes.card_profile() == name and self._sink_ok()
+
+        self.applier.submit(Change("profile", label, run, card_pace(5000), settled,
+                                   lambda: name in self.pw.nodes.card_profiles()
+                                   and self.pw.nodes.card_profile() != name))
+        return True
+
     def set_bit_depth(self, k):
         items = self.card.items(C.BIT_DEPTH)
         name = items[k] if 0 <= k < len(items) else str(k)

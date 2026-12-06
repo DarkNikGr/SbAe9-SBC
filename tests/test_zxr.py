@@ -17,7 +17,7 @@ from unittest import mock
 import support as S
 from sbae9kit import ae9
 from sbae9kit import mixer as alsa
-from sbcommand import card as C, ctl, encoder, pages, pipewire, profiles, window
+from sbcommand import card as C, ctl, ddl, encoder, pages, pipewire, profiles, window
 
 
 class ZxrCase(S.AppTestCase):
@@ -675,6 +675,71 @@ class CtlTest(ZxrCase):
         self.assertEqual(code, 0)
         self.assertTrue(out["ok"])
 
+
+class EncoderAutoProfileTest(ZxrCase):
+    """AC-3/DTS switches the ZxR to 5.1 (never the AE-9), unless Direct
+    Stereo is on, and puts the old profile back when the encoder stops."""
+
+    NAME = "alsa_input.pci-0000_06_00.0.what_u_hear"
+
+    def setUp(self):
+        super().setUp()
+        self._which = encoder.shutil.which
+        encoder.shutil.which = lambda tool: "/usr/bin/" + tool
+        self.addCleanup(setattr, encoder.shutil, "which", self._which)
+        self._unit = encoder.UNIT_PATH
+        encoder.UNIT_PATH = os.path.join(S._TMP, "systemd", encoder.UNIT)
+        os.makedirs(os.path.dirname(encoder.UNIT_PATH), exist_ok=True)
+        open(encoder.UNIT_PATH, "w").close()
+        self.addCleanup(setattr, encoder, "UNIT_PATH", self._unit)
+        self._script = ddl.script
+        ddl.script = lambda: None                     # never the machine's bridge
+        self.addCleanup(setattr, ddl, "script", self._script)
+        S.PLAYBACK_PCMS.add(encoder.optical_pcm_device())
+        S.PW.add_input(self.NAME, "ZxR What U Hear", 2, 996, False, True)
+
+    def page(self):
+        self.snapshot()
+        return super().page(pages.EncoderPage)
+
+    def test_zxr_switches_to_51_and_restores_on_stop(self):
+        pg = self.page()
+        self.assertEqual(S.PW.profile(), S.STEREO)
+        pg.group.button(1).click()                    # AC-3
+        self.assertEqual(S.PW.profile(), S.SURROUND)
+        self.assertTrue(S.ENCODER["active"])
+        self.assertEqual(self.ctx.settings["encoder_profile"], [S.STEREO, S.SURROUND])
+        pg.group.button(0).click()                    # No Encoder
+        self.assertFalse(S.ENCODER["active"])
+        self.settle()
+        self.assertEqual(S.PW.profile(), S.STEREO)
+        self.assertIsNone(self.ctx.settings["encoder_profile"])
+
+    def ctl(self, *args):
+        with mock.patch.object(ctl.alsa, "Mixer", lambda idx: self.mixer), \
+                mock.patch.object(ctl.Card, "close", lambda self: None):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = ctl.main(list(args))
+        return code, json.loads(buf.getvalue())
+
+    def test_ctl_switches_and_restores_too(self):
+        code, out = self.ctl("encoder", "ac3")
+        self.assertEqual(code, 0)
+        self.assertTrue(out["ok"])
+        self.assertEqual(S.PW.profile(), S.SURROUND)
+        code, out = self.ctl("encoder", "off")
+        self.assertEqual(code, 0)
+        self.assertTrue(out["ok"])
+        self.assertEqual(S.PW.profile(), S.STEREO)
+
+    def test_missing_ffmpeg_does_not_switch_the_profile(self):
+        S.ENCODER["ffmpeg"] = {"ac3"}                 # no DTS encoder
+        pg = self.page()
+        pg._pick(2)                                   # DTS
+        self.assertEqual(S.PW.profile(), S.STEREO)
+        self.assertIn("no DTS encoder", pg.why.text())
+        self.assertFalse(S.ENCODER["active"])
 
 class MixerEndpointsTest(ZxrCase):
     """The Windows Mixer's other rows: Digital Out/In and What U Hear."""
