@@ -231,8 +231,26 @@ def all_builtins():
 
 
 def all_profiles(settings):
-    return ([copy.deepcopy(p) for p in all_builtins()]
-            + [copy.deepcopy(p) for p in settings["profiles"]])
+    profiles = ([copy.deepcopy(p) for p in all_builtins()]
+                + [copy.deepcopy(p) for p in settings["profiles"]])
+    try:
+        avatars = settings["avatars"] or {}
+    except KeyError:                 # tests and older callers pass a bare dict
+        avatars = {}
+    for p in profiles:
+        if avatars.get(p["name"]):
+            p["avatar"] = avatars[p["name"]]
+    return profiles
+
+
+def set_avatar(settings, name, path):
+    """Give a profile a custom image (any profile, built-in or user)."""
+    avatars = dict(settings["avatars"] or {})
+    if path:
+        avatars[name] = path
+    else:
+        avatars.pop(name, None)
+    settings["avatars"] = avatars
 
 
 def find(settings, name):

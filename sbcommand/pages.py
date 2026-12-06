@@ -220,6 +220,9 @@ class SbxPage(Page):
         self.act_rename = self.menu.addAction("Rename…", self.rename)
         self.act_delete = self.menu.addAction("Delete", self.delete)
         self.menu.addSeparator()
+        self.menu.addAction("Choose avatar…", self.choose_avatar)
+        self.act_avatar_clear = self.menu.addAction("Clear avatar", self.clear_avatar)
+        self.menu.addSeparator()
         self.menu.addAction("Export profile…", self.export_profile)
         self.menu.addAction("Import profile…", self.import_profile)
         dots.setMenu(self.menu)
@@ -328,6 +331,24 @@ class SbxPage(Page):
         if QMessageBox.question(self, "Delete profile", f"Delete “{p['name']}”?") == QMessageBox.Yes:
             profiles.delete_user(self.ctx.settings, p["name"])
             self.ctx.settings["active_profile"] = "Default"
+            self.ctx.profile_changed.emit()
+            self.refresh(force=True)
+
+    def choose_avatar(self):
+        p = self._active()
+        if not p:
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Choose profile avatar", "", "Images (*.png *.jpg *.jpeg *.bmp *.webp)")
+        if path:
+            profiles.set_avatar(self.ctx.settings, p["name"], path)
+            self.ctx.profile_changed.emit()
+            self.refresh(force=True)
+
+    def clear_avatar(self):
+        p = self._active()
+        if p:
+            profiles.set_avatar(self.ctx.settings, p["name"], None)
             self.ctx.profile_changed.emit()
             self.refresh(force=True)
 

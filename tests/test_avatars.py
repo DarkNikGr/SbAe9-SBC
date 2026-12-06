@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: GPL-2.0-only
+"""Profile avatars: a chosen image drawn on the profile card."""
+
+import os
+import unittest
+from unittest import mock
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QPixmap
+from PySide6.QtWidgets import QFileDialog
+
+import support as S
+from sbcommand import config, pages, profiles, widgets
+
+
+class AvatarTest(S.AppTestCase):
+    def image(self):
+        path = os.path.join(config.cache_dir(), "avatar-test.png")
+        pm = QPixmap(24, 24)
+        pm.fill(QColor("#c04040"))
+        self.assertTrue(pm.save(path))
+        return path
+
+    def test_set_and_clear_avatar(self):
+        path = self.image()
+        settings = config.Settings()
+        name = profiles.all_profiles(settings)[0]["name"]
+        profiles.set_avatar(settings, name, path)
+        p = profiles.find(settings, name)
+        self.assertEqual(p["avatar"], path)
+        card = widgets.ProfileCard(p)
+        self.assertFalse(card.avatar.isNull())
+        out = QPixmap(160, 184)
+        out.fill(Qt.transparent)
+        card.render(out)          # the art path, not the gradient
+
+        profiles.set_avatar(settings, name, None)
+        self.assertNotIn("avatar", profiles.find(settings, name))
+
+    def test_the_sbx_page_menu_picks_an_avatar(self):
+        path = self.image()
+        pg = self.page(pages.SbxPage)
+        texts = [a.text() for a in pg.menu.actions()]
+        self.assertIn("Choose avatar…", texts)
+        self.assertIn("Clear avatar", texts)
+        with mock.patch.object(QFileDialog, "getOpenFileName", return_value=(path, "")):
+            pg.choose_avatar()
+        name = pg.ctx.settings["active_profile"]
+        self.assertEqual(pg.ctx.settings["avatars"][name], path)
+        pg.clear_avatar()
+        self.assertNotIn(name, pg.ctx.settings["avatars"])
+
+    def test_missing_image_falls_back_to_the_art(self):
+        settings = config.Settings()
+        name = profiles.all_profiles(settings)[0]["name"]
+        profiles.set_avatar(settings, name, "/nonexistent/avatar.png")
+        card = widgets.ProfileCard(profiles.find(settings, name))
+        self.assertTrue(card.avatar.isNull())

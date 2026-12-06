@@ -6,7 +6,7 @@ import math
 from PySide6.QtCore import (Property, QEasingCurve, QEvent, QPointF, QPropertyAnimation, QRectF, QSize, Qt,
                             QTimer, Signal)
 from PySide6.QtGui import (QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen,
-                           QRadialGradient)
+                           QPixmap, QRadialGradient)
 from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
                                QSlider, QToolButton, QVBoxLayout, QWidget)
 
@@ -519,6 +519,7 @@ class ProfileCard(QWidget):
         super().__init__(parent)
         self.profile = profile
         self.selected = False
+        self.avatar = QPixmap(profile["avatar"]) if profile.get("avatar") else QPixmap()
         self.setCursor(Qt.PointingHandCursor)
         self.setFixedSize(160, 184)
 
@@ -537,19 +538,29 @@ class ProfileCard(QWidget):
         r = QRectF(self.rect()).adjusted(3, 3, -3, -3)
         (c1, c2, c3), ic = ART.get(self.profile.get("art"), ART["custom"])
         art = QRectF(r.left(), r.top(), r.width(), r.height() - (56 if self.selected else 48))
-        g = QLinearGradient(art.topLeft(), art.bottomRight())
-        g.setColorAt(0, QColor(c1))
-        g.setColorAt(0.65, QColor(c2))
-        g.setColorAt(1, QColor(c3))
-        p.fillRect(art, g)
-        glow = QRadialGradient(art.center() + QPointF(art.width() * 0.2, -art.height() * 0.2), art.width() * 0.7)
-        glow.setColorAt(0, QColor(255, 255, 255, 70))
-        glow.setColorAt(1, QColor(255, 255, 255, 0))
-        p.fillRect(art, glow)
-        s = art.height() * 0.48
-        p.setOpacity(0.85)
-        icons.paint(p, ic, QRectF(art.center().x() - s / 2, art.center().y() - s / 2, s, s), "#ffffff")
-        p.setOpacity(1.0)
+        if not self.avatar.isNull():
+            # aspect-fill the chosen image inside the art rectangle
+            iw, ih = self.avatar.width(), self.avatar.height()
+            scale = max(art.width() / iw, art.height() / ih)
+            sw, sh = art.width() / scale, art.height() / scale
+            src = QRectF((iw - sw) / 2, (ih - sh) / 2, sw, sh)
+            p.drawPixmap(art, self.avatar, src)
+        else:
+            g = QLinearGradient(art.topLeft(), art.bottomRight())
+            g.setColorAt(0, QColor(c1))
+            g.setColorAt(0.65, QColor(c2))
+            g.setColorAt(1, QColor(c3))
+            p.fillRect(art, g)
+            glow = QRadialGradient(art.center() + QPointF(art.width() * 0.2, -art.height() * 0.2),
+                                   art.width() * 0.7)
+            glow.setColorAt(0, QColor(255, 255, 255, 70))
+            glow.setColorAt(1, QColor(255, 255, 255, 0))
+            p.fillRect(art, glow)
+            s = art.height() * 0.48
+            p.setOpacity(0.85)
+            icons.paint(p, ic, QRectF(art.center().x() - s / 2, art.center().y() - s / 2, s, s),
+                        "#ffffff")
+            p.setOpacity(1.0)
         cap = QRectF(r.left(), art.bottom(), r.width(), r.bottom() - art.bottom())
         p.fillRect(cap, T.surface_q(T.CARD_CAP, 1.2))
         f = p.font()

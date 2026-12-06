@@ -57,6 +57,7 @@ DEFAULTS = {
     "active_profile": "Default",
     "profiles": [],          # user SBX profiles (built-ins live in profiles.py)
     "eq_presets": {},        # name -> [pre-gain, 10 bands] in dB
+    "avatars": {},           # profile name -> image path (the paper's avatar)
     "restore_on_start": False,  # the driver + alsa-state already keep settings
     "restore_rate_on_start": False, # on: bring back the last rate you picked at start
     "rate_mode": None,       # None = leave PipeWire alone, 0 = follow source, else Hz
