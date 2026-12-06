@@ -119,6 +119,17 @@ class ControlMapTest(ZxrCase):
         self.assertTrue(C.has_direct(self.ctx.card))
         self.assertEqual(C.direct_on(self.ctx.card), False)
 
+    def test_scout_mode_is_named_scout_mode(self):
+        # The fixture predates Scout Mode (driver 0.14.0); the real card has it.
+        self.mixer.add_bool("Scout Mode", False)
+        card = self.ctx.card
+        self.assertEqual(C.control_name(C.SCOUT), "Scout Mode")
+        self.assertTrue(card.has(C.SCOUT))
+        self.assertTrue(card.set(C.SCOUT, True))
+        self.assertTrue(card.get(C.SCOUT))
+        self.assertTrue(card.set(C.SCOUT, False))
+        self.assertFalse(card.get(C.SCOUT))
+
     def test_output_select_by_name(self):
         card = self.ctx.card
         self.assertEqual(C.output_state(card), "speakers")
@@ -575,6 +586,16 @@ class CtlTest(ZxrCase):
         self.assertNotIn(384000, st["rates"])
         self.assertNotIn(176400, st["rates"])
         self.assertEqual(st["depth_fixed"], "24-bit")
+
+    def test_scout_toggle(self):
+        self.mixer.add_bool("Scout Mode", False)
+        code, out = self.ctl("scout", "toggle")
+        self.assertEqual(code, 0)
+        self.assertTrue(out["ok"])
+        self.assertTrue(self.card("Scout Mode"))
+        code, out = self.ctl("scout", "toggle")
+        self.assertTrue(out["ok"])
+        self.assertFalse(self.card("Scout Mode"))
 
     def test_direct_and_output(self):
         self.assertEqual(self.ctl("direct", "1")[1]["ok"], True)

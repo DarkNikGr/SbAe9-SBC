@@ -204,6 +204,7 @@ CONTROL_ALIASES = {
         HP_GAIN: ZXR_HP_GAIN,
         VC: ZXR_VC,
         VC_MORPH: ZXR_VC_MORPH,
+        SCOUT: "Scout Mode",          # the ZxR's switch has no "Switch" suffix
     },
 }
 
