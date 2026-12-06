@@ -598,6 +598,14 @@ class CtlTest(ZxrCase):
         self.assertTrue(out["ok"])
         self.assertFalse(self.card("Scout Mode"))
 
+    def test_output_toggle_in_direct_reads_the_live_pin(self):
+        self.ctl("direct", "1")
+        self.assertEqual(self.ctl("output", "headphones")[1]["ok"], True)
+        self.assertEqual(self.card(C.ZXR_DIRECT_OUTPUT), 0)
+        code, out = self.ctl("output", "toggle")
+        self.assertTrue(out["ok"])
+        self.assertEqual(self.card(C.ZXR_DIRECT_OUTPUT), 1)   # Speakers
+
     def test_direct_and_output(self):
         self.assertEqual(self.ctl("direct", "1")[1]["ok"], True)
         self.assertEqual(self.card("Output Select"), 2)

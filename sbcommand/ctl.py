@@ -316,9 +316,10 @@ def toggled_arg(card, cmd):
         return "0" if card.get(C.SBX, False) else "1"
     if cmd == "scout":
         return "0" if card.get(C.SCOUT, False) else "1"
-    state = C.output_state(card)
-    if state == "direct":
-        state = C.last_output_state()
+    # In Direct Mode this is the live Direct Output when the driver has one,
+    # else the output remembered before Direct (shown_output), not the
+    # unloaded default.
+    state = C.shown_output(card)
     return "speakers" if state == "headphones" else "headphones"
 
 
@@ -357,6 +358,7 @@ def main(argv):
         return 0
     settings = config.Settings()
     C.select(settings["card"])    # the card picked in the window (two in the machine)
+    C.remember_output(settings["last_output"] or "speakers")
     card = Card()
     try:
         if argv[0] == "status":

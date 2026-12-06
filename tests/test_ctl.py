@@ -116,6 +116,17 @@ class CtlTest(S.AppTestCase):
         code, out = self.ctl("sbx", "toggle")          # two stages: not in Direct Mode
         self.assertFalse(out["ok"])
 
+    def test_output_toggle_in_direct_uses_the_remembered_output(self):
+        # In Direct Mode the AE-9 has no live pin: the saved pre-Direct
+        # output decides which way "toggle" goes. It used to be the unloaded
+        # default, so toggle always picked Headphones.
+        self.ctx.settings["last_output"] = "headphones"
+        self.mixer.external(C.DIRECT, True)
+        self.mixer.external(C.OUTPUT, 1)                 # on Headphones now
+        code, out = self.ctl("output", "toggle")
+        self.assertTrue(out["ok"])
+        self.assertEqual(self.card(C.OUTPUT), 0)         # Speakers
+
     def test_scout_toggles_and_needs_dsp_mode(self):
         self.mixer.external(C.DIRECT, False)
         self.mixer.external(C.SCOUT, False)
