@@ -2,6 +2,7 @@
 """The app's pages, one per sidebar entry."""
 
 import errno
+import json
 import os
 import re
 import shutil
@@ -12,7 +13,7 @@ import time
 from PySide6.QtCore import QProcess, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QColor
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-                               QFrame, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
+                               QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
                                QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
                                QRadioButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QTableWidget,
                                QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
@@ -218,6 +219,9 @@ class SbxPage(Page):
         self.menu.addSeparator()
         self.act_rename = self.menu.addAction("Rename…", self.rename)
         self.act_delete = self.menu.addAction("Delete", self.delete)
+        self.menu.addSeparator()
+        self.menu.addAction("Export profile…", self.export_profile)
+        self.menu.addAction("Import profile…", self.import_profile)
         dots.setMenu(self.menu)
         self.header("SBX Profile", self.sbx, [self.combo, plus, dots, self.modified])
 
@@ -326,6 +330,46 @@ class SbxPage(Page):
             self.ctx.settings["active_profile"] = "Default"
             self.ctx.profile_changed.emit()
             self.refresh(force=True)
+
+    def export_profile(self):
+        p = profiles.find(self.ctx.settings, self.combo.currentText())
+        if not p:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export profile", f"{p['name']}.json", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(p, f, indent=2)
+        except OSError as e:
+            QMessageBox.warning(self, "Export profile", f"Cannot write: {e}")
+
+    def import_profile(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import profile", "", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            with open(path, encoding="utf-8") as f:
+                p = json.load(f)
+        except (OSError, ValueError) as e:
+            QMessageBox.warning(self, "Import profile", f"Cannot read: {e}")
+            return
+        if not isinstance(p, dict) or not p.get("name") or not isinstance(p.get("fx"), dict):
+            QMessageBox.warning(self, "Import profile", "Not a profile file.")
+            return
+        p = dict(p)
+        p["builtin"] = False
+        p["author"] = "Imported"
+        p.setdefault("art", "custom")
+        names = {x["name"] for x in profiles.all_profiles(self.ctx.settings)}
+        if p["name"] in names:
+            p["name"] = f"{p['name']} (imported)"
+        self.ctx.settings["profiles"].append(p)
+        self.ctx.settings["active_profile"] = p["name"]
+        self.ctx.profile_changed.emit()
+        self.refresh(force=True)
 
     # --- state -----------------------------------------------------------------
     def refresh(self, force=False):
