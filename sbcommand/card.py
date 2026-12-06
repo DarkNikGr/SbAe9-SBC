@@ -817,8 +817,11 @@ class AE9(QObject):
             "eq_preset": self.get_item(EQ_PRESET),
             "eq": self.eq_db(),
         }
+        # The mic chain and bass management belong in a ZxR profile only:
+        # the AE-9 keeps those outside SBX profiles, so changing Voice
+        # Clarity there must not mark its profile modified or re-apply it.
         mic = {}
-        if self.has(VC):
+        if is_zxr() and self.has(VC):
             for key, name in (("aec", VC_AEC), ("nr", VC_NR), ("svm", VC_SVM),
                               ("focus", VC_FOCUS)):
                 if self.has(name):
@@ -843,25 +846,25 @@ class AE9(QObject):
         if mic:
             snap["mic"] = mic
         speaker = {}
-        if self.has(BASS_REDIRECT):
-            speaker["bass_redirect"] = bool(self.get(BASS_REDIRECT, False))
-        if self.has(BASS_XOVER):
-            speaker["bass_xover"] = int(self.get(BASS_XOVER, 0) or 0)
-        if self.has(BASS_SUB_BOOST):
-            speaker["sub_boost"] = bool(self.get(BASS_SUB_BOOST, False))
-        elif self.has(BASS_SUB_GAIN_OLD):
-            speaker["sub_boost"] = bool(self.get(BASS_SUB_GAIN_OLD, 0))
-        # Wave 6 (ZxR): per-speaker polarity invert, only for the channels the
-        # driver exposes. Older profiles have no "polarity" key: applying one
-        # leaves the switches unchanged.
         if is_zxr():
+            if self.has(BASS_REDIRECT):
+                speaker["bass_redirect"] = bool(self.get(BASS_REDIRECT, False))
+            if self.has(BASS_XOVER):
+                speaker["bass_xover"] = int(self.get(BASS_XOVER, 0) or 0)
+            if self.has(BASS_SUB_BOOST):
+                speaker["sub_boost"] = bool(self.get(BASS_SUB_BOOST, False))
+            elif self.has(BASS_SUB_GAIN_OLD):
+                speaker["sub_boost"] = bool(self.get(BASS_SUB_GAIN_OLD, 0))
+            # Wave 6 (ZxR): per-speaker polarity invert, only for the channels
+            # the driver exposes. Older profiles have no "polarity" key:
+            # applying one leaves the switches unchanged.
             polarity = {ch: bool(self.get(speaker_polarity(ch), False))
                         for ch in SPEAKER_CHANNELS if self.has(speaker_polarity(ch))}
             if polarity:
                 speaker["polarity"] = polarity
         if speaker:
             snap["speaker"] = speaker
-        if self.has(FX_BASS_XOVER):
+        if is_zxr() and self.has(FX_BASS_XOVER):
             snap["xbass_crossover"] = int(self.get(FX_BASS_XOVER, 0) or 0) * 10
         snap["output"] = output_state(self)
         return snap
@@ -875,21 +878,24 @@ class AE9(QObject):
             self.set(fx_switch(e), bool(on))
         if profile.get("sv_mode") in self.items(SV_MODE):
             self.set(SV_MODE, profile["sv_mode"])
+        # The mic chain and bass management are profile state only on the
+        # ZxR; on other cards applying a copied profile leaves them alone.
         mic = profile.get("mic", {})
-        for key, name in (("aec", VC_AEC), ("nr", VC_NR), ("svm", VC_SVM),
-                          ("focus", VC_FOCUS)):
-            if key in mic and self.has(name):
-                self.set(name, bool(mic[key]))
-        for key, name in (("nr_level", VC_NR_VOL), ("svm_level", VC_SVM_VOL),
-                          ("focus_width", VC_FOCUS_VOL)):
-            if key in mic and self.has(name):
-                self.set(name, int(mic[key]))
-        if "morph" in mic and self.has(VC_MORPH):
-            self.set(VC_MORPH, int(mic["morph"]))
-        # Wave 6 (ZxR): Mic EQ gains then its enable switch. Turning it off
-        # goes first; turning it on last, so the first frame never uses the
-        # previous band values (the driver's wave-6 ordering).
+        speaker = profile.get("speaker", {})
         if is_zxr():
+            for key, name in (("aec", VC_AEC), ("nr", VC_NR), ("svm", VC_SVM),
+                              ("focus", VC_FOCUS)):
+                if key in mic and self.has(name):
+                    self.set(name, bool(mic[key]))
+            for key, name in (("nr_level", VC_NR_VOL), ("svm_level", VC_SVM_VOL),
+                              ("focus_width", VC_FOCUS_VOL)):
+                if key in mic and self.has(name):
+                    self.set(name, int(mic[key]))
+            if "morph" in mic and self.has(VC_MORPH):
+                self.set(VC_MORPH, int(mic["morph"]))
+            # Wave 6 (ZxR): Mic EQ gains then its enable switch. Turning it
+            # off goes first; turning it on last, so the first frame never
+            # uses the previous band values (the driver's wave-6 ordering).
             bands = mic_eq_bands(self)
             if "eq_sw" in mic and not bool(mic["eq_sw"]) and self.has(MIC_EQ_SW):
                 self.set(MIC_EQ_SW, False)
@@ -898,25 +904,23 @@ class AE9(QObject):
                     self.set(gain, int(value))
             if "eq_sw" in mic and bool(mic["eq_sw"]) and self.has(MIC_EQ_SW):
                 self.set(MIC_EQ_SW, True)
-        speaker = profile.get("speaker", {})
-        # Wave 6 (ZxR): only the polarity switches the driver exposes.
-        if is_zxr():
+            # Wave 6 (ZxR): only the polarity switches the driver exposes.
             for ch, on in (speaker.get("polarity") or {}).items():
                 name = speaker_polarity(ch)
                 if self.has(name):
                     self.set(name, bool(on))
-        if "bass_redirect" in speaker and self.has(BASS_REDIRECT):
-            self.set(BASS_REDIRECT, bool(speaker["bass_redirect"]))
-        if "bass_xover" in speaker and self.has(BASS_XOVER):
-            self.set(BASS_XOVER, int(speaker["bass_xover"]))
-        if "sub_boost" in speaker:
-            if self.has(BASS_SUB_BOOST):
-                self.set(BASS_SUB_BOOST, bool(speaker["sub_boost"]))
-            elif self.has(BASS_SUB_GAIN_OLD):
-                self.set(BASS_SUB_GAIN_OLD,
-                         SUB_BOOST_OLD_ON if speaker["sub_boost"] else 0)
-        if "xbass_crossover" in profile and self.has(FX_BASS_XOVER):
-            self.set(FX_BASS_XOVER, max(1, int(round(profile["xbass_crossover"] / 10))))
+            if "bass_redirect" in speaker and self.has(BASS_REDIRECT):
+                self.set(BASS_REDIRECT, bool(speaker["bass_redirect"]))
+            if "bass_xover" in speaker and self.has(BASS_XOVER):
+                self.set(BASS_XOVER, int(speaker["bass_xover"]))
+            if "sub_boost" in speaker:
+                if self.has(BASS_SUB_BOOST):
+                    self.set(BASS_SUB_BOOST, bool(speaker["sub_boost"]))
+                elif self.has(BASS_SUB_GAIN_OLD):
+                    self.set(BASS_SUB_GAIN_OLD,
+                             SUB_BOOST_OLD_ON if speaker["sub_boost"] else 0)
+            if "xbass_crossover" in profile and self.has(FX_BASS_XOVER):
+                self.set(FX_BASS_XOVER, max(1, int(round(profile["xbass_crossover"] / 10))))
         if include_eq and "eq" in profile:
             preset = profile.get("eq_preset")
             if preset in self.items(EQ_PRESET):

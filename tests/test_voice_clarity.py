@@ -4,7 +4,8 @@
 import unittest
 
 import support as S
-from sbcommand import card as C, pages
+from sbae9kit import mixer as alsa
+from sbcommand import card as C, pages, profiles
 
 MICEQ = ["Off", "Preset 1 - Reduce Bass, harshness, improve clarity", "Preset 10 - Improve clarity"]
 MORPHS = ["Neutral", "Male", "Female", "Kid", "Elderly", "Deep Voice", "From Up North", "Unstable",
@@ -68,6 +69,43 @@ class VoiceClarityTest(S.AppTestCase):
         self.assertFalse(pg.vc.test.isEnabled())
         pg.vc._play_back()
         self.assertEqual(S.PW.processes[-1][0], "pw-play")
+
+
+class ProfileOutsideZxrTest(S.AppTestCase):
+    """The AE-9's SBX profiles keep the effects and EQ only: the mic chain and
+    bass management are not profile state there (unlike the ZxR)."""
+
+    def setUp(self):
+        super().setUp()
+        VoiceClarityTest.add(self)
+        self.mixer.add_bool(C.BASS_REDIRECT, True)
+        self.mixer._add(C.BASS_XOVER, 80, type=alsa.TYPE_INTEGER, min=10, max=1000, items=[])
+        self.mixer._add(C.FX_BASS_XOVER, 1, type=alsa.TYPE_INTEGER, min=1, max=100, items=[])
+        self.assertFalse(C.is_zxr())
+
+    def test_snapshot_omits_the_mic_chain_and_bass_management(self):
+        snapshot = self.ctx.card.snapshot()
+        self.assertNotIn("mic", snapshot)
+        self.assertNotIn("speaker", snapshot)
+        self.assertNotIn("xbass_crossover", snapshot)
+
+    def test_voice_clarity_change_does_not_mark_a_saved_profile_modified(self):
+        prof = profiles.save_user(self.ctx.settings, "Mine", self.ctx.card.snapshot())
+        self.assertTrue(profiles.matches(prof, self.ctx.card.snapshot()))
+        self.mixer.external(C.VC, True)
+        self.mixer.external(C.VC_NR, True)
+        self.assertTrue(profiles.matches(prof, self.ctx.card.snapshot()))
+
+    def test_apply_leaves_the_mic_chain_and_bass_management_alone(self):
+        self.mixer.writes.clear()
+        self.ctx.card.apply({"fx": {}, "mic": {"nr": True, "nr_level": 70},
+                             "speaker": {"bass_redirect": True, "bass_xover": 120},
+                             "xbass_crossover": 80})
+        self.assertNotIn((C.VC_NR, True), self.mixer.writes)
+        self.assertNotIn((C.VC_NR_VOL, 70), self.mixer.writes)
+        self.assertNotIn((C.BASS_REDIRECT, True), self.mixer.writes)
+        self.assertNotIn((C.BASS_XOVER, 120), self.mixer.writes)
+        self.assertNotIn((C.FX_BASS_XOVER, 8), self.mixer.writes)
 
 
 class CardMonitorTest(S.AppTestCase):
