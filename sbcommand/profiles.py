@@ -198,6 +198,20 @@ def _commander(p):
 # packages are a different, smaller set and are not managed here.
 COMMANDER_PROFILES = [_commander(p) for p in CD.PROFILES if p["name"] != "BaseProfile"]
 
+# Settings -> Device -> Reset to factory default, as captured from Windows:
+# 0x96/00=1 0.667, 07=1 0.65, 15=0, 16=80, 18=0, 19=0.1; 0x95/00=1 (AEC),
+# 04=1 0.5 (NR), 08=30 (Focus), 2c=0 (SVM), 0a=0 (Morph); EQ off.
+FACTORY = _p("Factory", "default", "Creative",
+             {"Surround": (True, 67), "Crystalizer": (True, 65),
+              "Bass": (False, 10), "Smart Volume": (False, 74),
+              "Dialog Plus": (False, 50)},
+             sv_mode="Normal", eq_on=False, eq=FLAT,
+             mic={"nr": True, "nr_level": 50, "aec": True, "svm": False,
+                  "svm_level": 74, "focus": False, "focus_width": 30,
+                  "morph": 0},
+             speaker={"bass_redirect": False, "bass_xover": 80,
+                      "sub_boost": False})
+
 
 def all_builtins():
     """The built-in profiles: the Commander set first (its values win for

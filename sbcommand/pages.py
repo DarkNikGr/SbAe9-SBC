@@ -4597,12 +4597,16 @@ class SettingsPage(Page):
                                 f"alsamixer -c {self.card.card_index}")
 
     def _reset(self):
-        if QMessageBox.question(self, "Reset", "Reset all SBX effects and the EQ to the driver defaults?") \
-                != QMessageBox.Yes:
+        if QMessageBox.question(self, "Reset", "Reset all SBX effects, the EQ, the "
+                                "microphone chain and the speaker setup to the "
+                                "factory defaults? Your saved profiles and EQ presets "
+                                "stay.") != QMessageBox.Yes:
             return
         self.card.set(C.SCOUT, False)
-        self.card.apply(profiles.BUILTIN[0])
+        self.card.apply(profiles.FACTORY)
         self.card.set(C.EQ_ON, False)
+        if self.card.has(C.SPEAKER_CFG):
+            self.card.set(C.SPEAKER_CFG, "5.1")
         self.ctx.settings["active_profile"] = "Default"
         self.ctx.profile_changed.emit()
 
